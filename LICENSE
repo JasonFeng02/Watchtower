@@ -1,0 +1,86 @@
+WatchTower Dual License / WatchTower 双重许可
+Version 1.0 — 2026-10-21
+Copyright (c) 2026 JasonFeng. All rights reserved except as expressly granted below.
+版权所有 (c) 2026 JasonFeng。除下述明确授予的权利外，保留所有权利。
+
+中文条款
+========
+
+1. 适用范围与定义
+
+本许可由 JasonFeng（“授权人”）提供，适用于 WatchTower 公开仓库内由授权人享有权利的前端源码、安装脚本、部署配置和文档（“公开材料”），以及授权人交付的 WatchTower 主控与探针二进制（“官方二进制”）。第三方材料不受本许可重新授权，仍适用其各自的许可、声明和义务。
+
+“非商业用途”是指不旨在、也不主要服务于商业利益或经济报酬的个人学习、研究和非营利活动。企业或其他组织的内部业务运行、生产运营、对外商业服务、销售、收费托管、商业产品或服务集成，以及为上述活动提供有偿支持，均属于“商业用途”。主体具有非营利身份本身不使其商业活动成为非商业用途。
+
+2. 非商业许可
+
+在持续遵守本许可的前提下，授权人授予你全球范围、免许可费、非独占的权利，仅为非商业用途使用、复制、修改及分发公开材料，并安装和运行从授权人取得的未修改官方二进制。此授权不授予官方二进制的源码获取、修改、再许可或分发权，也不授予绕过技术配额、移除授权校验或伪造授权证书的权利。
+
+你须保留版权、许可和第三方声明，明确标注修改内容，且不得暗示修改版本得到授权人认可。分发公开材料或其修改版本时，须以本许可提供相应公开材料的完整、可修改源码，以及构建和安装这些修改所需的脚本。通过网络向用户提供修改后的公开材料的功能时，须向这些用户显著提供免费获取对应源码的方式。对应源码不包括授权人未公开的主控或探针源码。
+
+对公开材料的修改和派生部分须继续采用本许可；不得对接收者施加与上述权利冲突的附加限制。本条不要求公开与你的修改无关、独立且可分离的软件，也不改变第三方材料的许可。
+
+3. 商业许可
+
+任何商业用途均须事先取得授权人另行签署的书面商业许可，其范围、费用、配额、支持及其他条件以该书面协议为准。商业许可可以另行允许不受第 2 条源码共享义务约束的使用、修改或分发。协商或付款意向本身不构成授权。
+
+商业授权联系人：JasonFeng <jasonfeng@fung.tel>
+
+4. 使用许可与技术配额
+
+默认基础配额长期有效，是产品的技术能力，不构成免费商用许可。CA 签名配额证书用于控制实例容量和功能；它本身不替代商业许可，也不授予本许可未列明的源码、分发或商标权。取得商业许可不自动扩大技术配额，除非另行约定并交付相应证书。
+
+5. 商标与其他权利
+
+本许可不授予 WatchTower 名称、标识或其他商标的使用权，但如实说明来源及履行声明义务所必需的使用除外。你不得将修改版本表述为官方版本。本许可不授予授权人无权授予的权利；不存在未明确列出的权利授予。
+
+6. 免责声明与责任限制
+
+在适用法律允许的最大范围内，材料和官方二进制按“现状”提供，不附带任何明示或默示保证，包括适销性、特定用途适用性、不侵权、持续可用性或监测结果准确性的保证。授权人不对因使用、无法使用或分发材料所产生的间接、附带、特殊、惩罚性或后果性损失承担责任，包括数据丢失、利润损失和业务中断，即使已被告知可能发生这些损失。适用法律不允许排除或限制的责任不受本条排除或限制。
+
+7. 终止与文本
+
+违反本许可时，第 2 条授予的权利自动终止。首次违规且在收到通知后 30 日内完全纠正的，该权利自动恢复；其他情况须经授权人书面同意恢复。终止不影响已合规取得材料的下游接收者的权利，也不免除已发生的责任。终止后应停止未经许可的使用和分发；版权声明、第三方义务、免责声明及已发生责任继续有效。
+
+中英文文本共同构成本许可，意图具有相同含义；如有实质差异，应依两种文本的共同目的解释，不推定任何一种语言优先。无法消除的差异须取得授权人书面澄清，不因此推定额外授权。个别条款无效不影响其他条款的效力。书面商业许可对其明确涵盖的事项优先适用。
+
+English terms
+=============
+
+1. Scope and definitions
+
+JasonFeng (the "Licensor") provides this license for the frontend source code, installation scripts, deployment configuration and documentation in the public WatchTower repository in which the Licensor holds rights (the "Public Materials"), and the WatchTower controller and probe binaries delivered by the Licensor (the "Official Binaries"). Third-party materials are not relicensed by this license and remain subject to their own licenses, notices and obligations.
+
+"Non-Commercial Use" means personal learning, research and nonprofit activities that are neither intended for nor primarily directed toward commercial advantage or monetary compensation. Internal business or production operations of a company or other organization, commercial services, sales, paid hosting, integration into commercial products or services, and paid support for those activities are "Commercial Use". Nonprofit status alone does not make an organization's commercial activities non-commercial.
+
+2. Non-commercial license
+
+Subject to continuing compliance, the Licensor grants worldwide, royalty-free, non-exclusive rights, solely for Non-Commercial Use, to use, copy, modify and distribute the Public Materials, and to install and run unmodified Official Binaries obtained from the Licensor. This grant does not include rights to obtain source code for, modify, sublicense or distribute the Official Binaries, or to bypass technical quotas, remove license checks or forge license certificates.
+
+You must retain copyright, license and third-party notices, identify modifications, and not imply endorsement by the Licensor. When distributing Public Materials or modifications, you must provide their complete modifiable corresponding source under this license, including scripts needed to build and install those modifications. If users interact with modified Public Materials over a network, you must prominently offer those users free access to the corresponding source. Corresponding source does not include controller or probe source that the Licensor has not published.
+
+Modifications and derivative portions of the Public Materials must remain under this license, without additional restrictions conflicting with these rights. This does not require disclosure of independent and separable software unrelated to your modifications, or change the licenses of third-party materials.
+
+3. Commercial license
+
+All Commercial Use requires a separate written commercial license signed by the Licensor in advance. Its scope, fees, quotas, support and other conditions are governed by that agreement. A commercial license may separately permit use, modification or distribution without the source-sharing obligations in section 2. Negotiations or an intention to pay do not constitute permission.
+
+Commercial licensing contact: JasonFeng <jasonfeng@fung.tel>
+
+4. Permission and technical quotas
+
+The default basic quotas have no usage expiry; they describe technical product capacity and do not grant free Commercial Use. CA-signed quota certificates control instance capacity and features. They do not replace a commercial license or grant source, distribution or trademark rights not stated here. A commercial license does not automatically increase technical quotas unless separately agreed and accompanied by the relevant certificate.
+
+5. Trademarks and other rights
+
+No rights to the WatchTower name, logos or other trademarks are granted, except truthful attribution and use necessary to preserve notices. Modified versions must not be represented as official releases. No rights beyond those expressly stated, or rights the Licensor cannot grant, are provided.
+
+6. Disclaimer and limitation of liability
+
+To the maximum extent permitted by applicable law, the materials and Official Binaries are provided "AS IS", without express or implied warranties, including merchantability, fitness for a particular purpose, non-infringement, continuous availability or accuracy of monitoring results. The Licensor is not liable for indirect, incidental, special, punitive or consequential loss arising from use, inability to use or distribution, including lost data, profits or business interruption, even if advised of the possibility. Liability that applicable law does not permit to be excluded or limited is not excluded or limited by this section.
+
+7. Termination and texts
+
+Rights under section 2 terminate automatically upon breach. For a first breach fully cured within 30 days after notice, those rights are automatically reinstated; otherwise reinstatement requires the Licensor's written consent. Termination does not affect compliant downstream recipients or accrued liabilities. Unauthorized use and distribution must cease after termination; notices, third-party obligations, disclaimers and accrued liabilities survive.
+
+The Chinese and English texts together constitute this license and are intended to have the same meaning. Material differences shall be interpreted according to their shared purpose, without presuming either language takes precedence. Unresolved differences require written clarification from the Licensor and do not imply additional permission. Invalidity of one provision does not invalidate the remainder. A written commercial agreement takes precedence for matters it expressly covers.

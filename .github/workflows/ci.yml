@@ -1,0 +1,29 @@
+name: Public checks
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: webui/package-lock.json
+      - name: Frontend
+        working-directory: webui
+        run: |
+          npm ci
+          npm audit --audit-level=high
+          npm test
+          npm run build
+      - name: Installation files
+        run: |
+          bash -n install.sh
+          sh -n deploy/nats-entrypoint.sh
+          shellcheck install.sh deploy/nats-entrypoint.sh
+          WATCHTOWER_VERSION=0.0.0 ADMIN_INITIAL_PASSWORD=ci-placeholder-password CLICKHOUSE_PASSWORD=ci-placeholder-db JWT_SECRET=ci-placeholder-secret-at-least-32-characters NATS_AUTH_TOKEN=0123456789abcdef0123456789abcdef docker compose config --quiet
+      - name: Frontend image
+        run: docker build --target frontend -t watchtower-fe:check .
