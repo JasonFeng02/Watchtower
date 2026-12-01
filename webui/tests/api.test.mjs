@@ -8,7 +8,8 @@ const permissionSource = await readFile(new URL('../src/lib/permission.ts', impo
 const permission = await transformWithEsbuild(permissionSource, 'permission.ts', { loader: 'ts' });
 const apiSource = (await readFile(new URL('../src/lib/api.ts', import.meta.url), 'utf8')).replace('@/lib/permission', moduleURL(permission.code));
 const compiled = await transformWithEsbuild(apiSource, 'api.ts', { loader: 'ts', define: { 'import.meta.env.VITE_API_BASE': '"/api/v1"' } });
-const { api, apiPost, apiPut, apiGet } = await import(moduleURL(compiled.code));
+const { api, apiPost, apiPut, apiGet, createIdempotentSubmit } = await import(moduleURL(compiled.code));
+const { homeForRole, canVisitWorkspacePath } = await import(moduleURL(permission.code));
 let calls;
 beforeEach(() => {
   const stored = new Map([
@@ -54,4 +55,44 @@ test('authenticated 401 clears both persisted session stores', async () => {
   assert.equal(localStorage.getItem('wt_token'), null);
   assert.equal(localStorage.getItem('wt-auth'), null);
   assert.equal(window.location.href, '/');
+});
+
+test('tenant workspaces allow only the task view and personal account', () => {
+  for (const role of ['User', 'Auditor']) {
+    assert.equal(homeForRole(role), '/tenant/tasks');
+    for (const path of ['/tenant/tasks', '/tenant/tasks/', '/account']) {
+      assert.equal(canVisitWorkspacePath(role, path), true);
+    }
+    for (const path of ['/overview', '/tenants/2/tasks', '/sys', '/prober', '/user', '/unknown']) {
+      assert.equal(canVisitWorkspacePath(role, path), false);
+    }
+  }
+  assert.equal(homeForRole('Admin'), '/overview');
+  assert.equal(canVisitWorkspacePath('Admin', '/tenant/tasks'), false);
+  assert.equal(canVisitWorkspacePath('Admin', '/tenants/2/tasks'), true);
+});
+
+test('a response arriving after account switch cannot clear the new login', async () => {
+  globalThis.fetch = async () => {
+    localStorage.setItem('wt_token', 'new-user-token');
+    return new Response('{}', { status: 401 });
+  };
+  await assert.rejects(apiGet('/tenant/tasks'), /身份已变更/);
+  assert.equal(localStorage.getItem('wt_token'), 'new-user-token');
+  assert.equal(window.location.href, '/status/example-a');
+});
+
+test('a submission reuses its key on retry and generates a new key for another dispatch', async () => {
+  localStorage.setItem('wt-auth', JSON.stringify({ state: { user: { roleType: 'User' } } }));
+  const submit = createIdempotentSubmit();
+  const path = '/tenant/tasks/3/dispatch';
+  await submit(path, { probeIds: [1] });
+  await submit(path, { probeIds: [1] });
+  await submit(path, { probeIds: [2] });
+  await createIdempotentSubmit()(path, { probeIds: [1] });
+  const keys = calls.map(call => call.options.headers['Idempotency-Key']);
+  assert.equal(keys[0], keys[1]);
+  assert.match(keys[0], /^[0-9a-f]{32}$/);
+  assert.notEqual(keys[0], keys[2]);
+  assert.notEqual(keys[0], keys[3]);
 });

@@ -49,15 +49,6 @@ import { ThemeToggle } from "@/components/layout/ThemeToggle";
 import { useAuthStore } from "@/stores";
 import { isAdminRole } from "@/lib/permission";
 
-const ADMIN_ONLY_PATHS = new Set([
-  "/sys",
-  "/operation-logs",
-  "/config-snapshots",
-  "/security-policies",
-  "/api-tokens",
-  "/retention",
-]);
-
 export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
   const { t } = useTranslation();
   const location = useLocation();
@@ -151,6 +142,7 @@ export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
       icon: Settings,
       items: [
         { label: t("nav.userManage"), path: "/user" },
+        { label: "租户管理", path: "/tenants" },
         { label: t("nav.sysManage"), path: "/sys" },
         { label: "安全治理", path: "/security-policies" },
         { label: "API Token", path: "/api-tokens" },
@@ -161,14 +153,14 @@ export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
     },
   ];
 
-  const visibleNavGroups = navGroups
-    .map((group) => ({
-      ...group,
-      items: group.items.filter(
-        (item) => !ADMIN_ONLY_PATHS.has(item.path) || isAdmin,
-      ),
-    }))
-    .filter((group) => group.items.length > 0);
+  const visibleNavGroups = isAdmin ? navGroups : [{
+    label: "租户工作台",
+    icon: Clock,
+    items: [
+      { label: "租户任务", path: "/tenant/tasks" },
+      { label: "我的账户", path: "/account" },
+    ],
+  }];
 
   return (
     <Sidebar collapsible="icon" {...props}>

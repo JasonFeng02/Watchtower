@@ -56,6 +56,9 @@ export async function api<T = any>(
 
   const res = await fetch(url, { ...init, headers });
 
+  if (!publicRequest && getToken() !== token) {
+    throw new Error("登录身份已变更");
+  }
   if (res.status === 401 && !publicRequest) {
     localStorage.removeItem("wt_token");
     localStorage.removeItem("wt-auth");
@@ -90,6 +93,22 @@ export const apiGet = <T = any>(
 
 export const apiPost = <T = any>(path: string, body?: any) =>
   api<T>(path, { method: "POST", body: JSON.stringify(body) });
+
+// A form instance retains the key when the same submission is retried.
+export function createIdempotentSubmit() {
+  let lastPath: string;
+  let lastBody: string;
+  let key: string;
+  return (path: string, payload: unknown) => {
+    const body = JSON.stringify(payload);
+    if (path !== lastPath || body !== lastBody) {
+      lastPath = path;
+      lastBody = body;
+      key = Array.from(crypto.getRandomValues(new Uint8Array(16)), byte => byte.toString(16).padStart(2, "0")).join("");
+    }
+    return api(path, { method: "POST", body, headers: { "Idempotency-Key": key } });
+  };
+}
 
 export const apiPut = <T = any>(path: string, body?: any) =>
   api<T>(path, { method: "PUT", body: JSON.stringify(body) });

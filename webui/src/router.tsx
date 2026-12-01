@@ -6,7 +6,8 @@ import {
   Outlet,
   redirect,
 } from "@tanstack/react-router";
-import { useAuthStore } from "@/stores";
+import { useAuthStore, type User } from "@/stores";
+import { apiGet } from "@/lib/api";
 import { LoginPage } from "@/pages/auth/LoginPage";
 const AppLayout = lazyRouteComponent(() => import("@/pages/layout/AppLayout"), "AppLayout");
 const OverviewPage = lazyRouteComponent(() => import("@/pages/quality/OverviewPage"), "OverviewPage");
@@ -53,7 +54,9 @@ const AlertNoisePage = lazyRouteComponent(() => import("@/pages/alert/AlertNoise
 const APITokenPage = lazyRouteComponent(() => import("@/pages/system/APITokenPage"), "APITokenPage");
 const RetentionPage = lazyRouteComponent(() => import("@/pages/system/RetentionPage"), "RetentionPage");
 const SecurityPolicyPage = lazyRouteComponent(() => import("@/pages/system/SecurityPolicyPage"), "SecurityPolicyPage");
-import { isAdminRole } from "@/lib/permission";
+import { isAdminRole, homeForRole, canVisitWorkspacePath } from "@/lib/permission";
+const TenantTaskPage = lazyRouteComponent(() => import("@/pages/tenant/TenantTaskPage"), "TenantTaskPage");
+const TenantManagePage = lazyRouteComponent(() => import("@/pages/system/TenantManagePage"), "TenantManagePage");
 
 import { StatusPage } from "@/pages/status/StatusPage";
 const StatusPagesManagePage = lazyRouteComponent(() => import("@/pages/status/StatusPagesManagePage"), "StatusPagesManagePage");
@@ -75,12 +78,20 @@ const layoutRoute = createRoute({
   getParentRoute: () => rootRoute,
   id: "layout",
   component: AppLayout,
-  beforeLoad: () => {
-    const token = useAuthStore.getState().token;
+  beforeLoad: async ({ location }) => {
+    const {token, user, setAuth} = useAuthStore.getState();
     if (!token) {
       throw redirect({
         to: "/",
       });
+    }
+    const current = await apiGet<User>("/auth/me");
+    if (useAuthStore.getState().token !== token) throw redirect({ to: "/" });
+    if (user?.tenantId !== current.tenantId || user?.roleType !== current.roleType || user?.id !== current.id) {
+      setAuth(token, current);
+    }
+    if (!canVisitWorkspacePath(current.roleType, location.pathname)) {
+      throw redirect({ to: homeForRole(current.roleType) });
     }
   },
 });
@@ -350,6 +361,10 @@ const retentionRoute = createRoute({
 });
 
 const publicStatusRoute = createRoute({ getParentRoute: () => rootRoute, path: "/status/$slug", component: StatusPage });
+const tenantTasksRoute = createRoute({ getParentRoute: () => layoutRoute, path: "/tenant/tasks", component: TenantTaskPage });
+const tenantManageRoute = createRoute({ getParentRoute: () => layoutRoute, path: "/tenants", component: TenantManagePage });
+const adminTenantTasksRoute = createRoute({ getParentRoute: () => layoutRoute, path: "/tenants/$tenantId/tasks", component: TenantTaskPage });
+const accountRoute = createRoute({ getParentRoute: () => layoutRoute, path: "/account", component: UserPage });
 const statusManageRoute = createRoute({ getParentRoute: () => layoutRoute, path: "/status-pages", component: StatusPagesManagePage });
 
 // Build Route Tree
@@ -357,6 +372,10 @@ const routeTree = rootRoute.addChildren([
   indexRoute,
   publicStatusRoute,
   layoutRoute.addChildren([
+    tenantTasksRoute,
+    tenantManageRoute,
+    adminTenantTasksRoute,
+    accountRoute,
     statusManageRoute,
     overviewRoute,
     taskOverviewRoute,

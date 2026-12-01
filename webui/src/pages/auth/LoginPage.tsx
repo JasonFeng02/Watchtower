@@ -13,6 +13,7 @@ import { Label } from "@/components/ui/label";
 import { Button } from "@/components/ui/button";
 import { useAuthStore } from "@/stores";
 import { apiPost } from "@/lib/api";
+import { homeForRole } from "@/lib/permission";
 import { ShieldAlert, Loader2 } from "lucide-react";
 import { ThemeToggle } from "@/components/layout/ThemeToggle";
 import { LanguageToggle } from "@/components/layout/LanguageToggle";
@@ -34,7 +35,7 @@ export function LoginPage() {
     try {
       const res = await apiPost("/auth/login", { username, password });
       setAuth(res.token, res.user);
-      navigate({ to: "/overview" });
+      navigate({ to: homeForRole(res.user.roleType) });
     } catch (err: any) {
       setError(err.message || t("auth.invalidCredentials"));
     } finally {

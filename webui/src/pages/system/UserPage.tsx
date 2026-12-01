@@ -50,12 +50,15 @@ import { toast } from "sonner";
 import { TablePagination } from "@/components/common/TablePagination";
 import { useTablePagination } from "@/hooks/use-table-pagination";
 
+import type { Tenant } from "@/pages/system/TenantManagePage";
+
 type UserRole = "Admin" | "User" | "Auditor";
 
 interface UserItem {
   id: number;
   username: string;
   roleType: UserRole | string;
+  tenantId?: number;
   createdAt?: string;
   updatedAt?: string;
   lastLoginAt?: string;
@@ -67,10 +70,12 @@ interface CreateUserForm {
   password: string;
   confirmPassword: string;
   roleType: UserRole;
+  tenantId: number;
 }
 
 interface RoleForm {
   roleType: UserRole;
+  tenantId: number;
 }
 
 interface SelfPasswordForm {
@@ -89,10 +94,12 @@ const initialForm: CreateUserForm = {
   password: "",
   confirmPassword: "",
   roleType: "User",
+  tenantId: 0,
 };
 
 const initialRoleForm: RoleForm = {
   roleType: "User",
+  tenantId: 0,
 };
 
 const initialSelfPasswordForm: SelfPasswordForm = {
@@ -107,9 +114,9 @@ const initialResetPasswordForm: ResetPasswordForm = {
 };
 
 function roleLabel(roleType: string) {
-  if (isAdminRole(roleType)) return "管理员用户";
-  if (isReadOnlyUser(roleType)) return "审计用户";
-  return "普通用户";
+  if (isAdminRole(roleType)) return "系统管理员";
+  if (isReadOnlyUser(roleType)) return "租户只读用户";
+  return "租户管理员";
 }
 
 function formatDateTime(dateStr?: string) {
@@ -143,20 +150,20 @@ function UserRoleBadge({ roleType }: { roleType: string }) {
   if (isAdminRole(roleType)) {
     return (
       <Badge variant="default" className="font-medium">
-        <Shield className="mr-1 h-3 w-3" /> 管理员用户
+        <Shield className="mr-1 h-3 w-3" /> 系统管理员
       </Badge>
     );
   }
   if (isReadOnlyUser(roleType)) {
     return (
       <Badge variant="outline" className="font-medium">
-        <ShieldCheck className="mr-1 h-3 w-3" /> 审计用户
+        <ShieldCheck className="mr-1 h-3 w-3" /> 租户只读用户
       </Badge>
     );
   }
   return (
     <Badge variant="secondary" className="font-medium">
-      普通用户
+      租户管理员
     </Badge>
   );
 }
@@ -174,11 +181,32 @@ function RoleSelect({
         <SelectValue placeholder="请选择用户类型" />
       </SelectTrigger>
       <SelectContent>
-        <SelectItem value="User">普通用户</SelectItem>
-        <SelectItem value="Auditor">审计用户</SelectItem>
-        <SelectItem value="Admin">管理员用户</SelectItem>
+        <SelectItem value="User">租户管理员</SelectItem>
+        <SelectItem value="Auditor">租户只读用户</SelectItem>
+        <SelectItem value="Admin">系统管理员</SelectItem>
       </SelectContent>
     </Select>
+  );
+}
+
+function TenantSelect({ tenants, value, onChange }: {
+  tenants: Tenant[];
+  value: number;
+  onChange: (id: number) => void;
+}) {
+  return (
+    <div className="grid gap-2">
+      <Label>所属租户</Label>
+      <Select value={value ? String(value) : ""} onValueChange={v => onChange(Number(v))}>
+        <SelectTrigger><SelectValue placeholder="请选择租户" /></SelectTrigger>
+        <SelectContent>
+          {tenants.map(tenant => <SelectItem key={tenant.id} value={String(tenant.id)}>
+            {tenant.name}{!tenant.enabled && "（停用）"}
+          </SelectItem>)}
+        </SelectContent>
+      </Select>
+      {!tenants.length && <p className="text-sm text-muted-foreground">请先在租户管理中创建租户。</p>}
+    </div>
   );
 }
 
@@ -294,11 +322,18 @@ export function UserPage() {
     enabled: isAdmin,
   });
 
+  const tenants = useQuery({
+    queryKey: ["tenants"],
+    queryFn: () => apiGet<Tenant[]>("/tenants"),
+    enabled: isAdmin,
+  });
+
   const createMut = useMutation({
     mutationFn: (payload: {
       username: string;
       password: string;
       roleType: UserRole;
+      tenantId: number;
     }) => apiPost("/users", payload),
     onSuccess: () => {
       toast.success("用户创建成功");
@@ -312,9 +347,10 @@ export function UserPage() {
   });
 
   const updateRoleMut = useMutation({
-    mutationFn: (payload: { userId: number; roleType: UserRole }) =>
+    mutationFn: (payload: { userId: number; roleType: UserRole; tenantId: number }) =>
       apiPut(`/users/${payload.userId}/role`, {
         roleType: payload.roleType,
+        tenantId: payload.tenantId,
       }),
     onSuccess: () => {
       toast.success("用户类型已更新");
@@ -393,7 +429,7 @@ export function UserPage() {
       : isReadOnlyUser(user.roleType)
         ? "Auditor"
         : "User";
-    setRoleForm({ roleType });
+    setRoleForm({ roleType, tenantId: user.tenantId ?? 0 });
   };
 
   const handleSubmit = () => {
@@ -406,18 +442,22 @@ export function UserPage() {
       return;
     }
 
+    if (form.roleType !== "Admin" && !form.tenantId) return toast.error("请选择所属租户");
     createMut.mutate({
       username,
       password: form.password,
       roleType: form.roleType,
+      tenantId: form.roleType === "Admin" ? 0 : form.tenantId,
     });
   };
 
   const handleSaveRole = () => {
     if (!roleTarget) return;
+    if (roleForm.roleType !== "Admin" && !roleForm.tenantId) return toast.error("请选择所属租户");
     updateRoleMut.mutate({
       userId: roleTarget.id,
       roleType: roleForm.roleType,
+      tenantId: roleForm.roleType === "Admin" ? 0 : roleForm.tenantId,
     });
   };
 
@@ -479,7 +519,7 @@ export function UserPage() {
     <div className="page-shell">
       <div className="page-header">
         <div>
-          <h2 className="page-title">用户管理</h2>
+          <h2 className="page-title">{isAdmin ? "用户管理" : "我的账户"}</h2>
         </div>
         <div className="flex flex-wrap items-center gap-2">
           {isAdmin ? (
@@ -531,6 +571,7 @@ export function UserPage() {
                     <TableHead className="w-[90px]">ID</TableHead>
                     <TableHead>用户名</TableHead>
                     <TableHead>用户类型</TableHead>
+                    <TableHead>所属租户</TableHead>
                     <TableHead className="w-[220px]">最后登录时间</TableHead>
                     <TableHead className="w-[160px]">最后登录 IP</TableHead>
                     <TableHead className="w-[220px]">创建时间</TableHead>
@@ -541,7 +582,7 @@ export function UserPage() {
                   {isLoading ? (
                     <TableRow>
                       <TableCell
-                        colSpan={7}
+                        colSpan={8}
                         className="h-32 text-center text-muted-foreground"
                       >
                         <Loader2 className="mx-auto h-5 w-5 animate-spin" />
@@ -550,7 +591,7 @@ export function UserPage() {
                   ) : isError ? (
                     <TableRow>
                       <TableCell
-                        colSpan={7}
+                        colSpan={8}
                         className="h-32 text-center text-destructive"
                       >
                         获取用户列表失败：
@@ -560,7 +601,7 @@ export function UserPage() {
                   ) : filteredUsers.length === 0 ? (
                     <TableRow>
                       <TableCell
-                        colSpan={7}
+                        colSpan={8}
                         className="h-32 text-center text-muted-foreground"
                       >
                         暂无数据
@@ -583,6 +624,7 @@ export function UserPage() {
                           <TableCell>
                             <UserRoleBadge roleType={String(u.roleType)} />
                           </TableCell>
+                          <TableCell>{tenants.data?.find(tenant => tenant.id === u.tenantId)?.name || (u.tenantId ? "#" + u.tenantId : "—")}</TableCell>
                           <TableCell className="text-muted-foreground">
                             {formatDateTime(u.lastLoginAt)}
                           </TableCell>
@@ -705,6 +747,8 @@ export function UserPage() {
                 }
               />
             </div>
+            {form.roleType !== "Admin" && <TenantSelect tenants={tenants.data || []} value={form.tenantId}
+              onChange={tenantId => setForm(prev => ({ ...prev, tenantId }))} />}
           </div>
 
           <DialogFooter>
@@ -740,8 +784,10 @@ export function UserPage() {
             <Label>用户类型</Label>
             <RoleSelect
               value={roleForm.roleType}
-              onChange={(roleType) => setRoleForm({ roleType })}
+              onChange={(roleType) => setRoleForm(prev => ({ ...prev, roleType }))}
             />
+            {roleForm.roleType !== "Admin" && <TenantSelect tenants={tenants.data || []} value={roleForm.tenantId}
+              onChange={tenantId => setRoleForm(prev => ({ ...prev, tenantId }))} />}
           </div>
           <DialogFooter>
             <Button

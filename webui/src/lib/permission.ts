@@ -12,6 +12,17 @@ export function isReadOnlyUser(roleType: unknown): boolean {
   return role === "auditor" || role === "readonly" || role === "readonlyauditor";
 }
 
+export function homeForRole(roleType: unknown) {
+  return isAdminRole(roleType) ? "/overview" : "/tenant/tasks";
+}
+
+export function canVisitWorkspacePath(roleType: unknown, pathname: string): boolean {
+  const path = pathname.replace(/\/+$/, "");
+  if (path === "/account") return true;
+  if (isAdminRole(roleType)) return !path.startsWith("/tenant/");
+  return path === "/tenant/tasks";
+}
+
 export function getStoredRoleType(): string {
   if (typeof window === "undefined") return "";
   try {
