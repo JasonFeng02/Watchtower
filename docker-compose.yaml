@@ -21,6 +21,7 @@ services:
       NATS_URL: nats://watchtower-server:${NATS_AUTH_TOKEN:?Set a unique hex NATS_AUTH_TOKEN}@watchtower-nats:4222
       NATS_PROBE_AUTH: "1"
       NATS_REQUIRE_PROBE_SUBJECTS: "1"
+      TENANT_NOTIFY_KEY: ${TENANT_NOTIFY_KEY:-}
       JWT_SECRET: ${JWT_SECRET:?Set a unique JWT_SECRET of at least 32 characters}
       ADMIN_INITIAL_PASSWORD: ${ADMIN_INITIAL_PASSWORD:-}
       SERVER_BASE_URL: ${SERVER_BASE_URL:-http://127.0.0.1/api/v1}

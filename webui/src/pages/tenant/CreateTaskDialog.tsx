@@ -13,16 +13,17 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from "
 
 const selectStyle = "h-9 rounded-md border bg-background px-3 text-sm";
 
-export function CreateTaskDialog({ base, probes, options, onClose }: {
+export function CreateTaskDialog({ base, probes, options, fixedMode, onClose }: {
   base: string;
   probes: TenantProbe[];
   options: TenantTaskOptions;
+  fixedMode?: "Scheduled" | "OneTime";
   onClose: () => void;
 }) {
   const qc = useQueryClient();
   const [name, setName] = useState("");
   const [desc, setDesc] = useState("");
-  const [mode, setMode] = useState("OneTime");
+  const [mode, setMode] = useState<string>(fixedMode || "OneTime");
   const [cron, setCron] = useState(() => "@every " + Math.max(60, options.limits.minTaskIntervalSeconds) + "s");
   const [taskType, setTaskType] = useState("");
   const [params, setParams] = useState<Record<string, unknown>>({});
@@ -67,7 +68,7 @@ export function CreateTaskDialog({ base, probes, options, onClose }: {
           <div className="grid gap-2"><Label htmlFor="task-desc">说明（可选）</Label><Input id="task-desc" value={desc} onChange={e => setDesc(e.target.value)} /></div>
           <div className="grid gap-4 sm:grid-cols-2">
             <div className="grid gap-2"><Label htmlFor="task-mode">执行方式</Label>
-              <select className={selectStyle} id="task-mode" value={mode} onChange={e => setMode(e.target.value)}>
+              <select className={selectStyle} id="task-mode" disabled={!!fixedMode} value={mode} onChange={e => setMode(e.target.value)}>
                 <option value="OneTime">单次，创建后立即下发</option><option value="Scheduled">定时执行</option>
               </select>
             </div>

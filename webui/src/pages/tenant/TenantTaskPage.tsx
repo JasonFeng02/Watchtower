@@ -14,7 +14,7 @@ import { Table, TableHeader, TableRow, TableHead, TableCell, TableBody } from "@
 import { ProbeChoices, type TenantProbe } from "./ProbeChoices";
 import { CreateTaskDialog } from "./CreateTaskDialog";
 
-interface Task {
+interface TenantTask {
   id: number;
   name: string;
   desc: string;
@@ -49,7 +49,7 @@ function formatTime(time?: string) {
 }
 
 function DispatchDialog({ task, base, probes, limit, onClose }: {
-  task: Task; base: string; probes: TenantProbe[]; limit: number; onClose: () => void;
+  task: TenantTask; base: string; probes: TenantProbe[]; limit: number; onClose: () => void;
 }) {
   const qc = useQueryClient();
   const available = probes.filter(p => task.taskType !== "websocket" || p.capabilities?.includes("websocket"));
@@ -85,7 +85,7 @@ function TaskDetail({ id, base, probes, onClose }: {
 }) {
   const path = base + "/tasks/" + id;
   const queryKey = [base, "tasks", id];
-  const task = useQuery({ queryKey, queryFn: () => apiGet<Task>(path), refetchInterval: 15_000 });
+  const task = useQuery({ queryKey, queryFn: () => apiGet<TenantTask>(path), refetchInterval: 15_000 });
   const runs = useQuery({
     queryKey: [...queryKey, "runs"], queryFn: () => apiGet<Run[]>(path + "/runs"),
     enabled: !!task.data, refetchInterval: 5_000,
@@ -153,22 +153,23 @@ function TaskDetail({ id, base, probes, onClose }: {
   );
 }
 
-function TaskWorkspace({ base, tenantId, canCreate }: { base: string; tenantId?: string; canCreate: boolean }) {
+function TaskWorkspace({ base, tenantId, canCreate, mode }: { mode?: TenantTask["mode"]; base: string; tenantId?: string; canCreate: boolean }) {
   const [createOpen, setCreateOpen] = useState(false);
-  const [dispatch, setDispatch] = useState<Task | null>(null);
+  const [dispatch, setDispatch] = useState<TenantTask | null>(null);
   const [detail, setDetail] = useState<number | null>(null);
-  const tasks = useQuery({ queryKey: [base, "tasks"], queryFn: () => apiGet<Task[]>(base + "/tasks"), refetchInterval: 15_000 });
+  const tasks = useQuery({ queryKey: [base, "tasks"], queryFn: () => apiGet<TenantTask[]>(base + "/tasks"), refetchInterval: 15_000 });
   const probes = useQuery({ queryKey: [base, "probes"], queryFn: () => apiGet<TenantProbe[]>(base + "/probes"), refetchInterval: 30_000 });
   const options = useQuery({
     queryKey: [base, "task-options"], queryFn: () => apiGet<TenantTaskOptions>(base + "/task-options"), refetchInterval: 30_000,
   });
+  const visibleTasks = tasks.data?.filter(task => !mode || task.mode === mode);
   const canAddTask = options.data && options.data.usedTasks < options.data.limits.maxTasks;
   return (
     <div className="page-shell">
       <div className="page-header">
         <div className="grid gap-1">
           {tenantId && <Link to="/tenants" className="text-sm text-muted-foreground">返回租户管理</Link>}
-          <h2 className="page-title">{tenantId ? "租户 #" + tenantId + " 的任务" : "租户任务"}</h2>
+          <h2 className="page-title">{tenantId ? "租户 #" + tenantId + " 的任务" : mode === "Scheduled" ? "定时任务" : mode === "OneTime" ? "单次任务" : "租户任务"}</h2>
           {options.data && <p className="text-sm text-muted-foreground">已用任务 {options.data.usedTasks} / {options.data.limits.maxTasks}
             {canCreate && !canAddTask && " · 任务名额已用完"}
           </p>}
@@ -182,9 +183,9 @@ function TaskWorkspace({ base, tenantId, canCreate }: { base: string; tenantId?:
           {["任务名称", "拨测类型", "执行方式", "状态", "操作"].map(h => <TableHead key={h}>{h}</TableHead>)}
         </TableRow></TableHeader>
           <TableBody>
-            {tasks.isLoading || tasks.error || !tasks.data?.length ? <TableRow><TableCell colSpan={5} className="py-8 text-center">
+            {tasks.isLoading || tasks.error || !visibleTasks?.length ? <TableRow><TableCell colSpan={5} className="py-8 text-center">
               {tasks.error?.message || (tasks.isLoading ? "正在读取任务…" : "本租户暂无任务")}
-            </TableCell></TableRow> : tasks.data.map(task => <TableRow key={task.id}>
+            </TableCell></TableRow> : visibleTasks.map(task => <TableRow key={task.id}>
               <TableCell className="font-medium">{task.name}</TableCell><TableCell>{getTaskTypeLabel(task.taskType)}</TableCell>
               <TableCell>{task.mode === "OneTime" ? "单次" : "定时"}</TableCell><TableCell>{statusLabel(task.status)}</TableCell>
               <TableCell><div className="flex gap-2">
@@ -197,7 +198,7 @@ function TaskWorkspace({ base, tenantId, canCreate }: { base: string; tenantId?:
           </TableBody>
         </Table>
       </div>
-      {createOpen && options.data && <CreateTaskDialog base={base} probes={probes.data || []} options={options.data} onClose={() => setCreateOpen(false)} />}
+      {createOpen && options.data && <CreateTaskDialog fixedMode={mode} base={base} probes={probes.data || []} options={options.data} onClose={() => setCreateOpen(false)} />}
       {dispatch && options.data && <DispatchDialog task={dispatch} base={base} probes={probes.data || []}
         limit={options.data.limits.maxBoundProbesPerTask} onClose={() => setDispatch(null)} />}
       {detail && <TaskDetail id={detail} base={base} probes={probes.data || []} onClose={() => setDetail(null)} />}
@@ -205,10 +206,10 @@ function TaskWorkspace({ base, tenantId, canCreate }: { base: string; tenantId?:
   );
 }
 
-export function TenantTaskPage() {
+export function TenantTaskPage({ mode }: { mode?: TenantTask["mode"] } = {}) {
   const user = useAuthStore(s => s.user);
   const { tenantId } = useParams({ strict: false });
   const base = tenantId ? "/tenants/" + encodeURIComponent(tenantId) : "/tenant";
   const canCreate = isAdminRole(user?.roleType) || normalizeRoleType(user?.roleType) === "user";
-  return <TaskWorkspace key={[base, user?.id, user?.tenantId, user?.roleType].join(":")} base={base} tenantId={tenantId} canCreate={canCreate} />;
+  return <TaskWorkspace mode={mode} key={[base, mode, user?.id, user?.tenantId, user?.roleType].join(":")} base={base} tenantId={tenantId} canCreate={canCreate} />;
 }

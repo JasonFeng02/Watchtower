@@ -1,5 +1,6 @@
 import { test, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
+import { existsSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { transformWithEsbuild } from 'vite';
 
@@ -9,7 +10,7 @@ const permission = await transformWithEsbuild(permissionSource, 'permission.ts',
 const apiSource = (await readFile(new URL('../src/lib/api.ts', import.meta.url), 'utf8')).replace('@/lib/permission', moduleURL(permission.code));
 const compiled = await transformWithEsbuild(apiSource, 'api.ts', { loader: 'ts', define: { 'import.meta.env.VITE_API_BASE': '"/api/v1"' } });
 const { api, apiPost, apiPut, apiGet, createIdempotentSubmit } = await import(moduleURL(compiled.code));
-const { homeForRole, canVisitWorkspacePath } = await import(moduleURL(permission.code));
+const { homeForRole, canVisitWorkspacePath, tenantFeatures } = await import(moduleURL(permission.code));
 let calls;
 beforeEach(() => {
   const stored = new Map([
@@ -57,19 +58,38 @@ test('authenticated 401 clears both persisted session stores', async () => {
   assert.equal(window.location.href, '/');
 });
 
-test('tenant workspaces allow only the task view and personal account', () => {
+test('tenant navigation maps real platform sidebar leaves and denies platform URLs', async () => {
+  const sidebar = await readFile(new URL('../src/components/layout/Sidebar.tsx', import.meta.url), 'utf8');
+  const platform = new Set(Array.from(sidebar.slice(sidebar.indexOf("const navGroups"), sidebar.indexOf("const tenantLabels")).matchAll(/path: "\/([^"]+)"/g), m => m[1]));
+  const tenant = Object.keys(tenantFeatures);
+  assert.equal(platform.size, 40);
+  assert.equal(tenant.length, 27);
+  for (const feature of tenant) assert(platform.has(feature), feature);
+  assert.deepEqual([...platform].filter(path => !tenant.includes(path)).sort(),
+    ['config-snapshots','diagnostics','incident-response','ipam','ipam-assets','ipam-overview','ipam-vlans','prober','site','site-profile','sys','timeline','topology']);
   for (const role of ['User', 'Auditor']) {
-    assert.equal(homeForRole(role), '/tenant/tasks');
-    for (const path of ['/tenant/tasks', '/tenant/tasks/', '/account']) {
+    for (const path of ['/tenant/incident-response', '/tenant/timeline', '/incident-response', '/timeline']) {
+      assert.equal(canVisitWorkspacePath(role, path), false);
+    }
+    assert.equal(homeForRole(role), '/tenant/overview');
+    for (const path of ['/tenant/tasks', '/tenant/tasks/', '/account', ...tenant.map(path => '/tenant/'+path)]) {
       assert.equal(canVisitWorkspacePath(role, path), true);
     }
-    for (const path of ['/overview', '/tenants/2/tasks', '/sys', '/prober', '/user', '/unknown']) {
+    for (const path of ['/overview', '/tenants/2/tasks', '/sys', '/prober', '/user', '/unknown', '/ipam', '/ipam-vlans', '/ipam-overview', '/ipam-assets', '/tenant/ipam', '/tenant/ipam-vlans', '/tenant/ipam-overview', '/tenant/ipam-assets','/tenant/sites','/tenant/site','/tenant/site-profile','/tenant/topology','/tenant/diagnostics','/tenant/sys', '/tenant/logs/unknown', '/tenant/__proto__']) {
       assert.equal(canVisitWorkspacePath(role, path), false);
     }
   }
   assert.equal(homeForRole('Admin'), '/overview');
   assert.equal(canVisitWorkspacePath('Admin', '/tenant/tasks'), false);
   assert.equal(canVisitWorkspacePath('Admin', '/tenants/2/tasks'), true);
+});
+
+test('the tenant workspace guide lists every tenant feature', {
+  skip: !existsSync(new URL('../../go.mod', import.meta.url)) && 'The guide is maintained in the full source repository',
+}, async () => {
+  const guide = await readFile(new URL('../../docs/guides/zh/tenant-workspace.md', import.meta.url), 'utf8');
+  const documented = [...guide.matchAll(/^\| [^|]+ \| `([a-z/-]+)` /gm)].map(m => m[1]);
+  assert.deepEqual(documented.sort(), Object.keys(tenantFeatures).sort());
 });
 
 test('a response arriving after account switch cannot clear the new login', async () => {

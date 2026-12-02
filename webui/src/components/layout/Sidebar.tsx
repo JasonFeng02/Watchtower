@@ -47,7 +47,7 @@ import {
 import { LanguageToggle } from "@/components/layout/LanguageToggle";
 import { ThemeToggle } from "@/components/layout/ThemeToggle";
 import { useAuthStore } from "@/stores";
-import { isAdminRole } from "@/lib/permission";
+import { isAdminRole, isTenantFeature } from "@/lib/permission";
 
 export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
   const { t } = useTranslation();
@@ -153,14 +153,18 @@ export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
     },
   ];
 
-  const visibleNavGroups = isAdmin ? navGroups : [{
-    label: "租户工作台",
-    icon: Clock,
-    items: [
-      { label: "租户任务", path: "/tenant/tasks" },
-      { label: "我的账户", path: "/account" },
-    ],
-  }];
+  const tenantLabels: Record<string, string> = {
+    "/overview": "租户质量概览", "/probe-overview": "授权探针质量",
+    "/user": "租户成员", "/tenants": "我的租户与额度", "/security-policies": "目标访问权限",
+    "/api-tokens": "我的 API Token", "/retention": "日志保留策略", "/operation-logs": "租户操作日志",
+  };
+  const visibleNavGroups = isAdmin ? navGroups : navGroups.map(group => ({
+    ...group,
+    label: group.icon === Settings ? "租户设置" : group.label,
+    items: group.items.filter(item => isTenantFeature(item.path.slice(1))).map(item => ({
+      label: tenantLabels[item.path] || item.label, path: "/tenant" + item.path,
+    })),
+  })).filter(group => group.items.length);
 
   return (
     <Sidebar collapsible="icon" {...props}>
@@ -254,6 +258,7 @@ export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
                   </p>
                 </div>
               </DropdownMenuLabel>
+              <DropdownMenuItem asChild><Link to="/account">我的账户</Link></DropdownMenuItem>
               <DropdownMenuSeparator />
               <DropdownMenuItem onClick={handleLogout}>
                 <LogOut className="mr-2 h-4 w-4 text-muted-foreground" />

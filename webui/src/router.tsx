@@ -361,6 +361,10 @@ const retentionRoute = createRoute({
 });
 
 const publicStatusRoute = createRoute({ getParentRoute: () => rootRoute, path: "/status/$slug", component: StatusPage });
+const TenantFeaturePage = lazyRouteComponent(() => import("@/pages/tenant/TenantFeaturePage"), "TenantFeaturePage");
+const tenantFeatureRoute = createRoute({ getParentRoute: () => layoutRoute, path: "/tenant/$feature", component: TenantFeaturePage });
+const tenantLogsRoute = createRoute({ getParentRoute: () => layoutRoute, path: "/tenant/logs/$measurement", component: TenantFeaturePage });
+const tenantHomeRoute = createRoute({ getParentRoute: () => layoutRoute, path: "/tenant/overview", component: TenantFeaturePage });
 const tenantTasksRoute = createRoute({ getParentRoute: () => layoutRoute, path: "/tenant/tasks", component: TenantTaskPage });
 const tenantManageRoute = createRoute({ getParentRoute: () => layoutRoute, path: "/tenants", component: TenantManagePage });
 const adminTenantTasksRoute = createRoute({ getParentRoute: () => layoutRoute, path: "/tenants/$tenantId/tasks", component: TenantTaskPage });
@@ -372,6 +376,9 @@ const routeTree = rootRoute.addChildren([
   indexRoute,
   publicStatusRoute,
   layoutRoute.addChildren([
+    tenantHomeRoute,
+    tenantLogsRoute,
+    tenantFeatureRoute,
     tenantTasksRoute,
     tenantManageRoute,
     adminTenantTasksRoute,
