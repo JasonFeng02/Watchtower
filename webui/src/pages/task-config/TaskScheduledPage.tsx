@@ -2,6 +2,7 @@ import { StatusPageSelect } from "@/components/task/StatusPageSelect";
 import { useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
+import { useNavigate } from "@tanstack/react-router";
 import { Card, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -47,7 +48,11 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
-import { apiGet, apiPost, apiPut, apiDelete } from "@/lib/api";
+import { apiGet, apiPost, apiPut, apiDelete, createIdempotentSubmit } from "@/lib/api";
+import { bindTaskToTenantCatalog } from "@/lib/tenantCatalog";
+import { useWorkspace } from "@/lib/workspace";
+import type { TenantTaskOptions } from "@/lib/tenantQuota";
+import { ProbeChoices, type TenantProbe } from "@/components/task/ProbeChoices";
 import {
   Plus,
   Pencil,
@@ -69,6 +74,7 @@ import {
   CheckCircle2,
   HardDrive,
   Shield,
+  Send,
 } from "lucide-react";
 import dayjs from "dayjs";
 import { toast } from "sonner";
@@ -140,6 +146,7 @@ function getTaskAddress(task: any): string {
     params?.address ||
     params?.endpoint ||
     params?.name ||
+    task?.target ||
     "-"
   );
 }
@@ -148,9 +155,22 @@ function defaultParamsForTaskType(taskType: string) {
   return { ...(defaultParams[taskType] || {}) };
 }
 
+const CRON_PRESETS = [
+  { value: "* * * * * *", label: "每1秒", seconds: 1 },
+  { value: "*/5 * * * * *", label: "每5秒", seconds: 5 },
+  { value: "*/10 * * * * *", label: "每10秒", seconds: 10 },
+  { value: "*/30 * * * * *", label: "每30秒", seconds: 30 },
+  { value: "0 * * * * *", label: "每60秒 (1分钟)", seconds: 60 },
+  { value: "0 */5 * * * *", label: "每300秒 (5分钟)", seconds: 300 },
+  { value: "0 */10 * * * *", label: "每600秒 (10分钟)", seconds: 600 },
+];
+
 export function TaskScheduledPage() {
   const { t } = useTranslation();
   const qc = useQueryClient();
+  const navigate = useNavigate();
+  const { isTenant, canWrite, routePrefix } = useWorkspace();
+  const editable = !isTenant || canWrite;
   const [dialogOpen, setDialogOpen] = useState(false);
   const [step, setStep] = useState<1 | 2>(1);
   const [editingTask, setEditingTask] = useState<any>(null);
@@ -159,6 +179,8 @@ export function TaskScheduledPage() {
   const [dimensionModalTaskId, setDimensionModalTaskId] = useState<
     number | null
   >(null);
+  const [dispatchTarget, setDispatchTarget] = useState<any | null>(null);
+  const [dispatchProbeIds, setDispatchProbeIds] = useState<number[]>([]);
   const [searchQuery, setSearchQuery] = useState("");
   const [statusFilter, setStatusFilter] = useState("all");
   const [typeFilter, setTypeFilter] = useState("all");
@@ -168,6 +190,8 @@ export function TaskScheduledPage() {
   const [selectedDimensionIds, setSelectedDimensionIds] = useState<number[]>(
     [],
   );
+  const [submitIntent] = useState(createIdempotentSubmit);
+  const [dispatchIntent] = useState(createIdempotentSubmit);
   const [form, setForm] = useState({
     name: "",
     desc: "",
@@ -180,42 +204,117 @@ export function TaskScheduledPage() {
   const [params, setParams] = useState<any>(defaultParams["ping"]);
 
   const { data: tasks = [], isLoading } = useQuery({
-    queryKey: ["tasks"],
-    queryFn: () => apiGet("/tasks"),
+    queryKey: ["tasks", isTenant ? "tenant" : "admin"],
+    queryFn: () => apiGet(isTenant ? "/tenant/tasks" : "/tasks"),
   });
 
   const { data: probeTasks = [] } = useQuery({
     queryKey: ["probe-tasks"],
     queryFn: () => apiGet("/relation/prober-task"),
+    enabled: !isTenant,
   });
   const { data: dimensions = [] } = useQuery({
-    queryKey: ["dimensions"],
-    queryFn: () => apiGet("/dimensions"),
+    queryKey: ["dimensions", isTenant ? "tenant" : "admin"],
+    queryFn: () => apiGet(isTenant ? "/tenant/dimensions" : "/dimensions"),
   });
-  const { data: taskDimensions = [] } = useQuery({
+  const { data: adminTaskDimensions = [] } = useQuery({
     queryKey: ["task-dimensions"],
     queryFn: () => apiGet("/relation/task-dimension"),
+    enabled: !isTenant,
   });
+  const taskDimensions = useMemo(() => {
+    if (!isTenant) return adminTaskDimensions;
+    return (Array.isArray(dimensions) ? dimensions : []).flatMap((dim: any) =>
+      (Array.isArray(dim?.taskIds) ? dim.taskIds : []).map((taskId: any) => ({
+        dimensionId: dim.id,
+        taskId,
+      })),
+    );
+  }, [adminTaskDimensions, dimensions, isTenant]);
   const { data: securityPolicies } = useQuery({
     queryKey: ["security-policies"],
     queryFn: () => apiGet("/security/policies"),
+    enabled: !isTenant,
     staleTime: 60_000,
   });
-  const availableTaskTypes = useMemo(
-    () => taskTypeOptions(securityPolicies),
-    [securityPolicies],
-  );
+  const { data: tenantProbes = [] } = useQuery({
+    queryKey: ["probes", "tenant"],
+    queryFn: () => apiGet<TenantProbe[]>("/tenant/probes"),
+    enabled: isTenant,
+  });
+  const { data: tenantOptions } = useQuery({
+    queryKey: ["tenant", "task-options"],
+    queryFn: () => apiGet<TenantTaskOptions>("/tenant/task-options"),
+    enabled: isTenant,
+  });
+  const { data: tenantStatusPages = [] } = useQuery({
+    queryKey: ["status-pages", "tenant"],
+    queryFn: () => apiGet<any[]>("/tenant/status-pages"),
+    enabled: isTenant,
+  });
+  const minInterval = tenantOptions?.limits?.minTaskIntervalSeconds || 0;
+  const cronOptions = useMemo(() => {
+    if (!isTenant || minInterval <= 0) return CRON_PRESETS;
+    const filtered = CRON_PRESETS.filter((item) => item.seconds >= minInterval);
+    if (!filtered.some((item) => item.seconds === minInterval)) {
+      filtered.push({
+        value: `@every ${minInterval}s`,
+        label: `每${minInterval}秒`,
+        seconds: minInterval,
+      });
+      filtered.sort((a, b) => a.seconds - b.seconds);
+    }
+    return filtered;
+  }, [isTenant, minInterval]);
+  const availableTaskTypes = useMemo(() => {
+    const all = taskTypeOptions(isTenant ? undefined : securityPolicies);
+    if (!isTenant || !tenantOptions?.taskTypes?.length) return all;
+    const allowed = new Set(tenantOptions.taskTypes.map((x) => normalizeTaskType(x)));
+    return all.filter((item) => allowed.has(normalizeTaskType(item.value)));
+  }, [isTenant, securityPolicies, tenantOptions]);
 
   const createMut = useMutation({
-    mutationFn: (data: any) => apiPost("/tasks", data),
+    mutationFn: async (data: any) => {
+      if (!isTenant) return apiPost("/tasks", data);
+      const { dimensionIds = [], statusPageIds = [], ...payload } = data;
+      const created = await submitIntent("/tenant/tasks", payload);
+      const taskId = Number(created?.id);
+      if (taskId > 0) {
+        await bindTaskToTenantCatalog("dimensions", dimensions, dimensionIds, taskId);
+        await bindTaskToTenantCatalog("status-pages", tenantStatusPages, statusPageIds, taskId);
+      }
+      return created;
+    },
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ["tasks"] });
       qc.invalidateQueries({ queryKey: ["task-dimensions"] });
       qc.invalidateQueries({ queryKey: ["dimensions"] });
+      if (isTenant) {
+        qc.invalidateQueries({ queryKey: ["status-pages"] });
+        qc.invalidateQueries({ queryKey: ["tenant", "task-options"] });
+      }
       setDialogOpen(false);
       toast.success(t("common.success"));
     },
-    onError: (err: any) => toast.error(err?.message || t("common.error")),
+    onError: (err: any) => {
+      if (isTenant) {
+        qc.invalidateQueries({ queryKey: ["tasks"] });
+        qc.invalidateQueries({ queryKey: ["tenant", "task-options"] });
+      }
+      toast.error(err?.message || t("common.error"));
+    },
+  });
+  const tenantDispatchMut = useMutation({
+    mutationFn: ({ taskId, probeIds }: { taskId: number; probeIds: number[] }) =>
+      dispatchIntent(`/tenant/tasks/${taskId}/dispatch`, {
+        probeIds: [...probeIds].sort((a, b) => a - b),
+      }),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ["tasks"] });
+      toast.success("已提交下发");
+      setDispatchTarget(null);
+    },
+    onError: (err: any) => toast.error(err?.message || "下发失败"),
   });
   const updateMut = useMutation({
     mutationFn: ({ id, ...data }: any) => apiPut(`/tasks/${id}`, data),
@@ -257,13 +356,17 @@ export function TaskScheduledPage() {
     setPublication({ enabled: false, ids: [], name: "" });
     setStep(1);
     setValidationErrors([]);
-    const tt = "ping";
+    const tt = availableTaskTypes[0]?.value || "ping";
+    const defaultCron =
+      cronOptions.find((item) => item.value === "0 * * * * *")?.value ||
+      cronOptions[0]?.value ||
+      "0 * * * * *";
     setForm({
       name: "",
       desc: "",
       taskType: tt,
       mode: "Scheduled",
-      cron: "0 * * * * *",
+      cron: defaultCron,
       enabled: true,
     });
     setParams(defaultParamsForTaskType(tt));
@@ -304,9 +407,21 @@ export function TaskScheduledPage() {
 
   const handleNextStep = () => {
     const errs: string[] = [];
-    if (publication.enabled && (!publication.ids.length || !publication.name.trim())) errs.push("请选择状态页面并填写公开展示名称");
+    if (
+      publication.enabled &&
+      (!publication.ids.length || (!isTenant && !publication.name.trim()))
+    ) {
+      errs.push(isTenant ? "请选择状态页面" : "请选择状态页面并填写公开展示名称");
+    }
     if (!form.name) errs.push("请输入任务名称");
     if (!form.cron) errs.push("请输入执行频率(Cron)");
+    if (
+      isTenant &&
+      tenantOptions &&
+      tenantOptions.usedTasks >= tenantOptions.limits.maxTasks
+    ) {
+      errs.push("本租户任务名额已用完");
+    }
 
     const paramErrs = validateTaskParams(form.taskType, params);
     errs.push(...paramErrs);
@@ -330,7 +445,31 @@ export function TaskScheduledPage() {
       return;
     }
 
-    if (publication.enabled && (!publication.ids.length || !publication.name.trim())) { setValidationErrors(["请选择状态页面并填写公开展示名称"]); return; }
+    if (
+      publication.enabled &&
+      (!publication.ids.length || (!isTenant && !publication.name.trim()))
+    ) {
+      setValidationErrors([
+        isTenant ? "请选择状态页面" : "请选择状态页面并填写公开展示名称",
+      ]);
+      return;
+    }
+
+    if (isTenant) {
+      createMut.mutate({
+        name: form.name.trim(),
+        desc: String(form.desc || "").trim(),
+        taskType: form.taskType,
+        mode: "Scheduled",
+        cron: form.cron.trim(),
+        enabled: form.enabled,
+        params: normalizeTaskParams(form.taskType, params),
+        dimensionIds: selectedDimensionIds,
+        statusPageIds: publication.enabled ? publication.ids : [],
+      });
+      return;
+    }
+
     const data = { ...form, params: normalizeTaskParams(form.taskType, params), dimensionIds: selectedDimensionIds, statusPageIds: publication.enabled ? publication.ids : [], statusPageName: publication.name };
     editingTask
       ? updateMut.mutate({ id: editingTask.id, ...data })
@@ -450,8 +589,13 @@ export function TaskScheduledPage() {
   return (
     <div className="page-shell">
       <div className="page-header">
-        <div>
+        <div className="flex items-center gap-3">
           <h2 className="page-title">{t("task.title")}</h2>
+          {isTenant && tenantOptions && (
+            <Badge variant="outline" className="font-normal">
+              已用任务 {tenantOptions.usedTasks} / {tenantOptions.limits.maxTasks}
+            </Badge>
+          )}
         </div>
         <div className="flex items-center space-x-3">
           <Tooltip>
@@ -517,40 +661,49 @@ export function TaskScheduledPage() {
               onChange={(e) => setSearchQuery(e.target.value)}
             />
           </div>
-          <Tooltip>
-            <TooltipTrigger asChild>
-              <Button
-                size="icon"
-                className="h-9 w-9"
-                onClick={openNew}
-                title={t("task.newTask")}
-                aria-label={t("task.newTask")}
-              >
-                <Plus className="h-4 w-4" />
-              </Button>
-            </TooltipTrigger>
-            <TooltipContent>{t("task.newTask")}</TooltipContent>
-          </Tooltip>
-          <Tooltip>
-            <TooltipTrigger asChild>
-              <Button
-                variant="destructive"
-                size="icon"
-                className="h-9 w-9"
-                disabled={selectedTasks.length === 0 || batchDeleteMut.isPending}
-                onClick={() => setBatchDeleteOpen(true)}
-                title="批量删除"
-                aria-label="批量删除"
-              >
-                {batchDeleteMut.isPending ? (
-                  <Loader2 className="h-4 w-4 animate-spin" />
-                ) : (
-                  <Trash2 className="h-4 w-4" />
-                )}
-              </Button>
-            </TooltipTrigger>
-            <TooltipContent>批量删除</TooltipContent>
-          </Tooltip>
+          {editable && (
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <Button
+                  size="icon"
+                  className="h-9 w-9"
+                  disabled={
+                    isTenant &&
+                    (!tenantOptions ||
+                      tenantOptions.usedTasks >= tenantOptions.limits.maxTasks)
+                  }
+                  onClick={openNew}
+                  title={t("task.newTask")}
+                  aria-label={t("task.newTask")}
+                >
+                  <Plus className="h-4 w-4" />
+                </Button>
+              </TooltipTrigger>
+              <TooltipContent>{t("task.newTask")}</TooltipContent>
+            </Tooltip>
+          )}
+          {!isTenant && (
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <Button
+                  variant="destructive"
+                  size="icon"
+                  className="h-9 w-9"
+                  disabled={selectedTasks.length === 0 || batchDeleteMut.isPending}
+                  onClick={() => setBatchDeleteOpen(true)}
+                  title="批量删除"
+                  aria-label="批量删除"
+                >
+                  {batchDeleteMut.isPending ? (
+                    <Loader2 className="h-4 w-4 animate-spin" />
+                  ) : (
+                    <Trash2 className="h-4 w-4" />
+                  )}
+                </Button>
+              </TooltipTrigger>
+              <TooltipContent>批量删除</TooltipContent>
+            </Tooltip>
+          )}
         </div>
       </div>
 
@@ -559,21 +712,23 @@ export function TaskScheduledPage() {
           <Table>
             <TableHeader>
               <TableRow>
-                <TableHead className="w-[48px]">
-                  <Checkbox
-                    checked={
-                      allVisibleSelected
-                        ? true
-                        : someVisibleSelected
-                          ? "indeterminate"
-                          : false
-                    }
-                    disabled={visibleTaskIds.length === 0}
-                    onCheckedChange={(checked) =>
-                      toggleVisibleSelected(checked === true)
-                    }
-                  />
-                </TableHead>
+                {!isTenant && (
+                  <TableHead className="w-[48px]">
+                    <Checkbox
+                      checked={
+                        allVisibleSelected
+                          ? true
+                          : someVisibleSelected
+                            ? "indeterminate"
+                            : false
+                      }
+                      disabled={visibleTaskIds.length === 0}
+                      onCheckedChange={(checked) =>
+                        toggleVisibleSelected(checked === true)
+                      }
+                    />
+                  </TableHead>
+                )}
                 <TableHead className="w-[80px] ">ID</TableHead>
                 <TableHead>任务名称</TableHead>
                 <TableHead className="w-[100px] ">类型</TableHead>
@@ -588,7 +743,7 @@ export function TaskScheduledPage() {
                 <TableHead className="w-[120px] text-center ">
                   拨测频率
                 </TableHead>
-                <TableHead className="w-[140px] ">更新时间</TableHead>
+                <TableHead className="w-[140px] ">{isTenant ? "创建时间" : "更新时间"}</TableHead>
                 <TableHead className="w-[180px] text-right ">
                   {t("common.actions")}
                 </TableHead>
@@ -597,21 +752,21 @@ export function TaskScheduledPage() {
             <TableBody>
               {isLoading ? (
                 <TableRow>
-                  <TableCell colSpan={11} className="h-32 text-center">
+                  <TableCell colSpan={isTenant ? 10 : 11} className="h-32 text-center">
                     <Loader2 className="mx-auto h-5 w-5 animate-spin" />
                   </TableCell>
                 </TableRow>
               ) : !filteredTasks?.length ? (
                 <TableRow>
-                  <TableCell colSpan={11} className="h-32 text-center">
+                  <TableCell colSpan={isTenant ? 10 : 11} className="h-32 text-center">
                     {t("common.noData")}
                   </TableCell>
                 </TableRow>
               ) : (
                 pagedTasks.map((task: any) => {
-                  const boundProbes = probeTasks.filter(
-                    (pt: any) => pt.taskId === task.id,
-                  ).length;
+                  const boundProbes = isTenant
+                    ? (Array.isArray(task.probeIds) ? task.probeIds.length : 0)
+                    : probeTasks.filter((pt: any) => pt.taskId === task.id).length;
                   const boundDimensions = (
                     Array.isArray(taskDimensions) ? taskDimensions : []
                   ).filter((td: any) => td.taskId === task.id).length;
@@ -626,6 +781,12 @@ export function TaskScheduledPage() {
                       "0 */5 * * * *": "每5分钟",
                       "0 */10 * * * *": "每10分钟",
                     };
+                    const everyMatch = /^@every\s+(\d+)s$/i.exec(
+                      String(cron || "").trim(),
+                    );
+                    const label =
+                      freqs[cron] ||
+                      (everyMatch ? `每${everyMatch[1]}秒` : cron);
                     return (
                       <div className="flex items-center justify-center">
                         <Badge
@@ -633,7 +794,7 @@ export function TaskScheduledPage() {
                           className="flex shrink-0 items-center gap-1 rounded border-border bg-accent px-2 py-0.5 text-xs font-medium text-accent-foreground"
                         >
                           <Clock className="h-3 w-3" />
-                          {freqs[cron] || cron}
+                          {label}
                         </Badge>
                       </div>
                     );
@@ -736,14 +897,16 @@ export function TaskScheduledPage() {
 
                   return (
                     <TableRow key={task.id}>
-                      <TableCell>
-                        <Checkbox
-                          checked={selectedTaskIdSet.has(Number(task.id))}
-                          onCheckedChange={(checked) =>
-                            toggleTaskSelected(Number(task.id), checked === true)
-                          }
-                        />
-                      </TableCell>
+                      {!isTenant && (
+                        <TableCell>
+                          <Checkbox
+                            checked={selectedTaskIdSet.has(Number(task.id))}
+                            onCheckedChange={(checked) =>
+                              toggleTaskSelected(Number(task.id), checked === true)
+                            }
+                          />
+                        </TableCell>
+                      )}
                       <TableCell className="font-mono text-[10px]">
                         <span className="rounded bg-muted px-1.5 py-0.5">
                           {task.id}
@@ -792,41 +955,61 @@ export function TaskScheduledPage() {
                         {taskAddress}
                       </TableCell>
                       <TableCell className="text-center">
-                        <Tooltip>
-                          <TooltipTrigger asChild>
-                            <Button
-                              variant="outline"
-                              size="sm"
-                              className="h-6 border-border bg-muted px-2 text-[11px] font-medium hover:bg-muted/80"
-                              onClick={() => setProbeModalTaskId(task.id)}
-                            >
-                              <HardDrive className="mr-1 h-3 w-3" />
-                              {boundProbes}
-                            </Button>
-                          </TooltipTrigger>
-                          <TooltipContent>关联探针</TooltipContent>
-                        </Tooltip>
+                        {!editable ? (
+                          <Badge
+                            variant="outline"
+                            className="h-6 border-border bg-muted px-2 text-[11px] font-medium"
+                          >
+                            <HardDrive className="mr-1 h-3 w-3" />
+                            {boundProbes}
+                          </Badge>
+                        ) : (
+                          <Tooltip>
+                            <TooltipTrigger asChild>
+                              <Button
+                                variant="outline"
+                                size="sm"
+                                className="h-6 border-border bg-muted px-2 text-[11px] font-medium hover:bg-muted/80"
+                                onClick={() => setProbeModalTaskId(task.id)}
+                              >
+                                <HardDrive className="mr-1 h-3 w-3" />
+                                {boundProbes}
+                              </Button>
+                            </TooltipTrigger>
+                            <TooltipContent>关联探针</TooltipContent>
+                          </Tooltip>
+                        )}
                       </TableCell>
                       <TableCell className="text-center">
-                        <Tooltip>
-                          <TooltipTrigger asChild>
-                            <Button
-                              variant="outline"
-                              size="sm"
-                              className="h-6 border-border bg-muted px-2 text-[11px] font-medium hover:bg-muted/80"
-                              onClick={() => setDimensionModalTaskId(task.id)}
-                            >
-                              <Network className="mr-1 h-3 w-3" />
-                              {boundDimensions}
-                            </Button>
-                          </TooltipTrigger>
-                          <TooltipContent>关联维度</TooltipContent>
-                        </Tooltip>
+                        {!editable ? (
+                          <Badge
+                            variant="outline"
+                            className="h-6 border-border bg-muted px-2 text-[11px] font-medium"
+                          >
+                            <Network className="mr-1 h-3 w-3" />
+                            {boundDimensions}
+                          </Badge>
+                        ) : (
+                          <Tooltip>
+                            <TooltipTrigger asChild>
+                              <Button
+                                variant="outline"
+                                size="sm"
+                                className="h-6 border-border bg-muted px-2 text-[11px] font-medium hover:bg-muted/80"
+                                onClick={() => setDimensionModalTaskId(task.id)}
+                              >
+                                <Network className="mr-1 h-3 w-3" />
+                                {boundDimensions}
+                              </Button>
+                            </TooltipTrigger>
+                            <TooltipContent>关联维度</TooltipContent>
+                          </Tooltip>
+                        )}
                       </TableCell>
                       <TableCell>{getFrequency(task.cron)}</TableCell>
                       <TableCell className="text-xs font-medium">
-                        {task.updatedAt
-                          ? dayjs(task.updatedAt).format("MM-DD HH:mm")
+                        {task.updatedAt || task.createdAt
+                          ? dayjs(task.updatedAt || task.createdAt).format("MM-DD HH:mm")
                           : "-"}
                       </TableCell>
                       <TableCell className="text-right">
@@ -837,6 +1020,12 @@ export function TaskScheduledPage() {
                                 variant="ghost"
                                 size="icon"
                                 className="h-8 w-8 hover:bg-muted hover:text-foreground"
+                                onClick={() =>
+                                  navigate({
+                                    to: `${routePrefix}/task-detail` as any,
+                                    search: { id: task.id } as any,
+                                  })
+                                }
                               >
                                 <Eye className="h-4 w-4" />
                               </Button>
@@ -850,6 +1039,14 @@ export function TaskScheduledPage() {
                                 variant="ghost"
                                 size="icon"
                                 className="h-8 w-8 hover:bg-muted hover:text-foreground"
+                                onClick={() => {
+                                  const tt = normalizeTaskType(task.taskType);
+                                  if (tt) {
+                                    navigate({
+                                      to: `${routePrefix}/logs/${tt}` as any,
+                                    });
+                                  }
+                                }}
                               >
                                 <FileText className="h-4 w-4" />
                               </Button>
@@ -857,70 +1054,99 @@ export function TaskScheduledPage() {
                             <TooltipContent>日志</TooltipContent>
                           </Tooltip>
 
-                          <Tooltip>
-                            <TooltipTrigger asChild>
-                              <Button
-                                variant="ghost"
-                                size="icon"
-                                className="h-8 w-8 hover:bg-primary/10 hover:text-primary"
-                                onClick={() => openEdit(task)}
-                              >
-                                <Pencil className="h-4 w-4" />
-                              </Button>
-                            </TooltipTrigger>
-                            <TooltipContent>编辑</TooltipContent>
-                          </Tooltip>
-
-                          <div className="flex items-center px-1">
-                            <Switch
-                              checked={task.enabled}
-                              onCheckedChange={(checked) =>
-                                updateMut.mutate({
-                                  id: task.id,
-                                  enabled: checked,
-                                })
-                              }
-                              className="scale-90 data-[state=checked]:bg-primary"
-                            />
-                          </div>
-
-                          <AlertDialog>
-                            <Tooltip>
-                              <TooltipTrigger asChild>
-                                <AlertDialogTrigger asChild>
+                          {isTenant ? (
+                            canWrite && (
+                              <Tooltip>
+                                <TooltipTrigger asChild>
                                   <Button
                                     variant="ghost"
                                     size="icon"
-                                    className="h-8 w-8 hover:bg-destructive/10 hover:text-destructive"
+                                    className="h-8 w-8 hover:bg-primary/10 hover:text-primary"
+                                    disabled={
+                                      !task.enabled ||
+                                      task.status === "quota_exceeded" ||
+                                      !tenantProbes.length ||
+                                      !tenantOptions
+                                    }
+                                    onClick={() => {
+                                      setDispatchTarget(task);
+                                      setDispatchProbeIds(task.probeIds || []);
+                                    }}
                                   >
-                                    <Trash2 className="h-4 w-4" />
+                                    <Send className="h-4 w-4" />
                                   </Button>
-                                </AlertDialogTrigger>
-                              </TooltipTrigger>
-                              <TooltipContent>删除</TooltipContent>
-                            </Tooltip>
-                            <AlertDialogContent>
-                              <AlertDialogHeader>
-                                <AlertDialogTitle>确认删除？</AlertDialogTitle>
-                                <AlertDialogDescription>
-                                  确认删除定时任务「
-                                  <span className="text-foreground">
-                                    {task.name}
-                                  </span>
-                                  」？ 所有的执行记录和报警可能会受到影响。
-                                </AlertDialogDescription>
-                              </AlertDialogHeader>
-                              <AlertDialogFooter>
-                                <AlertDialogCancel>取消</AlertDialogCancel>
-                                <AlertDialogAction
-                                  onClick={() => deleteMut.mutate(task.id)}
-                                  className="bg-destructive hover:bg-destructive/90 text-destructive-foreground"
-                                >
-                                  确认删除
-                                </AlertDialogAction>
-                              </AlertDialogFooter>
-                            </AlertDialogContent>
-                          </AlertDialog>
+                                </TooltipTrigger>
+                                <TooltipContent>手动下发</TooltipContent>
+                              </Tooltip>
+                            )
+                          ) : (
+                            <>
+                              <Tooltip>
+                                <TooltipTrigger asChild>
+                                  <Button
+                                    variant="ghost"
+                                    size="icon"
+                                    className="h-8 w-8 hover:bg-primary/10 hover:text-primary"
+                                    onClick={() => openEdit(task)}
+                                  >
+                                    <Pencil className="h-4 w-4" />
+                                  </Button>
+                                </TooltipTrigger>
+                                <TooltipContent>编辑</TooltipContent>
+                              </Tooltip>
+
+                              <div className="flex items-center px-1">
+                                <Switch
+                                  checked={task.enabled}
+                                  onCheckedChange={(checked) =>
+                                    updateMut.mutate({
+                                      id: task.id,
+                                      enabled: checked,
+                                    })
+                                  }
+                                  className="scale-90 data-[state=checked]:bg-primary"
+                                />
+                              </div>
+
+                              <AlertDialog>
+                                <Tooltip>
+                                  <TooltipTrigger asChild>
+                                    <AlertDialogTrigger asChild>
+                                      <Button
+                                        variant="ghost"
+                                        size="icon"
+                                        className="h-8 w-8 hover:bg-destructive/10 hover:text-destructive"
+                                      >
+                                        <Trash2 className="h-4 w-4" />
+                                      </Button>
+                                    </AlertDialogTrigger>
+                                  </TooltipTrigger>
+                                  <TooltipContent>删除</TooltipContent>
+                                </Tooltip>
+                                <AlertDialogContent>
+                                  <AlertDialogHeader>
+                                    <AlertDialogTitle>确认删除？</AlertDialogTitle>
+                                    <AlertDialogDescription>
+                                      确认删除定时任务「
+                                      <span className="text-foreground">
+                                        {task.name}
+                                      </span>
+                                      」？ 所有的执行记录和报警可能会受到影响。
+                                    </AlertDialogDescription>
+                                  </AlertDialogHeader>
+                                  <AlertDialogFooter>
+                                    <AlertDialogCancel>取消</AlertDialogCancel>
+                                    <AlertDialogAction
+                                      onClick={() => deleteMut.mutate(task.id)}
+                                      className="bg-destructive hover:bg-destructive/90 text-destructive-foreground"
+                                    >
+                                      确认删除
+                                    </AlertDialogAction>
+                                  </AlertDialogFooter>
+                                </AlertDialogContent>
+                              </AlertDialog>
+                            </>
+                          )}
                         </div>
                       </TableCell>
                     </TableRow>
@@ -1030,18 +1256,18 @@ export function TaskScheduledPage() {
                         <SelectValue />
                       </SelectTrigger>
                       <SelectContent>
-                        <SelectItem value="* * * * * *">每1秒</SelectItem>
-                        <SelectItem value="*/5 * * * * *">每5秒</SelectItem>
-                        <SelectItem value="*/10 * * * * *">每10秒</SelectItem>
-                        <SelectItem value="*/30 * * * * *">每30秒</SelectItem>
-                        <SelectItem value="0 * * * * *">
-                          每60秒 (1分钟)
-                        </SelectItem>
-                        <SelectItem value="0 */5 * * * *">
-                          每300秒 (5分钟)
-                        </SelectItem>
+                        {cronOptions.map((item) => (
+                          <SelectItem key={item.value} value={item.value}>
+                            {item.label}
+                          </SelectItem>
+                        ))}
                       </SelectContent>
                     </Select>
+                    {isTenant && minInterval > 0 && (
+                      <p className="text-xs text-muted-foreground">
+                        最短任务间隔为 {minInterval} 秒
+                      </p>
+                    )}
                   </div>
                   <div className="col-span-2 flex items-center space-x-2 py-1 border rounded-md px-3 h-10 mt-1">
                     <Checkbox
@@ -1229,6 +1455,65 @@ export function TaskScheduledPage() {
         taskId={dimensionModalTaskId}
         onClose={() => setDimensionModalTaskId(null)}
       />
+
+      {isTenant && dispatchTarget && tenantOptions && (
+        <Dialog open onOpenChange={(open) => { if (!open && !tenantDispatchMut.isPending) setDispatchTarget(null); }}>
+          <DialogContent aria-describedby={undefined}>
+            <DialogHeader>
+              <DialogTitle>手动下发 · {dispatchTarget.name}</DialogTitle>
+            </DialogHeader>
+            {(() => {
+              const avail = tenantProbes.filter(
+                (p) =>
+                  normalizeTaskType(dispatchTarget.taskType) !== "websocket" ||
+                  p.capabilities?.includes("websocket"),
+              );
+              const ids = dispatchProbeIds.filter((id) =>
+                avail.some((p) => p.id === id && p.available !== false),
+              );
+              const limit = tenantOptions.limits.maxBoundProbesPerTask;
+              return (
+                <>
+                  <ProbeChoices
+                    probes={avail}
+                    selected={ids}
+                    limit={limit}
+                    onChange={setDispatchProbeIds}
+                  />
+                  {ids.length > limit && (
+                    <p className="text-sm text-destructive">
+                      请将本次下发的探针减少至 {limit} 个以内。
+                    </p>
+                  )}
+                  <DialogFooter>
+                    <Button
+                      variant="outline"
+                      disabled={tenantDispatchMut.isPending}
+                      onClick={() => setDispatchTarget(null)}
+                    >
+                      取消
+                    </Button>
+                    <Button
+                      disabled={!ids.length || ids.length > limit || tenantDispatchMut.isPending}
+                      onClick={() =>
+                        tenantDispatchMut.mutate({
+                          taskId: dispatchTarget.id,
+                          probeIds: ids,
+                        })
+                      }
+                    >
+                      {tenantDispatchMut.isPending && (
+                        <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+                      )}
+                      确认下发
+                    </Button>
+                  </DialogFooter>
+                </>
+              );
+            })()}
+          </DialogContent>
+        </Dialog>
+      )}
     </div>
   );
 }

@@ -34,6 +34,7 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { apiGet } from "@/lib/api";
+import { useWorkspace } from "@/lib/workspace";
 import {
   alignPointsToTimeline,
   buildAlignedTimeline,
@@ -220,6 +221,7 @@ function getTaskTarget(task: any) {
     params?.host ||
     params?.domainName ||
     params?.domain_name ||
+    task?.target ||
     "-"
   );
 }
@@ -252,18 +254,20 @@ async function fetchPagedRows(
   endpoint: string,
   baseParams: Record<string, string | number>,
   fetchAllPages: boolean,
+  isTenant = false,
 ) {
-  if (fetchAllPages) {
+  if (fetchAllPages && !isTenant) {
     return apiGet(endpoint, {
       ...baseParams,
       all: 1,
     });
   }
 
+  const pageSize = isTenant ? 500 : DEFAULT_PAGE_SIZE;
   const firstResp = await apiGet(endpoint, {
     ...baseParams,
     page: 1,
-    pageSize: DEFAULT_PAGE_SIZE,
+    pageSize,
   });
   const firstItems = normalizeList((firstResp as any)?.items ?? firstResp);
   return {
@@ -271,7 +275,7 @@ async function fetchPagedRows(
     items: firstItems,
     total: Number((firstResp as any)?.total || firstItems.length),
     page: Number((firstResp as any)?.page || 1),
-    pageSize: Number((firstResp as any)?.pageSize || DEFAULT_PAGE_SIZE),
+    pageSize: Number((firstResp as any)?.pageSize || pageSize),
   };
 }
 
@@ -294,10 +298,15 @@ function ProbeTaskTrendCard({
 }) {
   const { t } = useTranslation();
   const { theme } = useThemeStore();
+  const { isTenant, routePrefix } = useWorkspace();
   const navigate = useNavigate();
   const isDark = theme === "dark";
   const taskType = normalizeTaskType(task?.taskType);
-  const metricEndpoint = getTaskMetricEndpoint(taskType);
+  const metricEndpoint = isTenant
+    ? taskType
+      ? `/tenant/observability/logs/${taskType}`
+      : undefined
+    : getTaskMetricEndpoint(taskType);
   const chartColor = TASK_TYPE_META[taskType]?.color || "#2563eb";
   const hours = getTimeRangeHours(timeRange);
 
@@ -308,6 +317,7 @@ function ProbeTaskTrendCard({
   } = useQuery({
     queryKey: [
       "probe-task-trend",
+      isTenant ? "tenant" : "admin",
       String(probe?.id ?? ""),
       String(task?.id ?? ""),
       taskType,
@@ -316,12 +326,17 @@ function ProbeTaskTrendCard({
     queryFn: () => {
       const end = dayjs().valueOf();
       const start = dayjs(end).subtract(hours, "hour").valueOf();
-      return fetchPagedRows(metricEndpoint as string, {
-        taskId: task.id,
-        probeId: probe.id,
-        start,
-        end,
-      }, timeRange !== "1h");
+      return fetchPagedRows(
+        metricEndpoint as string,
+        {
+          taskId: task.id,
+          probeId: probe.id,
+          start,
+          end,
+        },
+        timeRange !== "1h",
+        isTenant,
+      );
     },
     enabled: !!metricEndpoint && !!task?.id && !!probe?.id,
     refetchInterval,
@@ -479,7 +494,9 @@ function ProbeTaskTrendCard({
   return (
     <Card
       className="group cursor-pointer"
-      onClick={() => navigate({ to: "/task-detail", search: { id: task.id } })}
+      onClick={() =>
+        navigate({ to: `${routePrefix}/task-detail` as any, search: { id: task.id } as any })
+      }
     >
       <CardHeader className="space-y-0 p-4 pb-2">
         <div className="flex items-start justify-between">
@@ -538,6 +555,7 @@ export function ProbeOverviewPage() {
   const navigate = useNavigate();
   const search = useSearch({ strict: false }) as any;
   const queryClient = useQueryClient();
+  const { isTenant, routePrefix } = useWorkspace();
 
   const [searchText, setSearchText] = useState("");
   const [typeFilter, setTypeFilter] = useState("all");
@@ -547,22 +565,23 @@ export function ProbeOverviewPage() {
   const refetchIntervalMs = AUTO_REFRESH_MS;
 
   const { data: tasksData, isLoading: tasksLoading, refetch: refetchTasks } = useQuery({
-    queryKey: ["tasks"],
-    queryFn: () => apiGet("/tasks"),
+    queryKey: ["tasks", isTenant ? "tenant" : "admin"],
+    queryFn: () => apiGet(isTenant ? "/tenant/tasks" : "/tasks"),
     refetchInterval: refetchIntervalMs,
   });
   const { data: probesData = [], isLoading: probesLoading, refetch: refetchProbes } = useQuery({
-    queryKey: ["probes"],
-    queryFn: () => apiGet("/prober"),
+    queryKey: ["probes", isTenant ? "tenant" : "admin"],
+    queryFn: () => apiGet(isTenant ? "/tenant/probes" : "/prober"),
     refetchInterval: refetchIntervalMs,
   });
   const {
-    data: probeTasksData = [],
+    data: adminProbeTasksData = [],
     isLoading: relationsLoading,
     refetch: refetchProbeTasks,
   } = useQuery({
     queryKey: ["probe-tasks"],
     queryFn: () => apiGet("/relation/prober-task"),
+    enabled: !isTenant,
     refetchInterval: refetchIntervalMs,
   });
 
@@ -589,6 +608,16 @@ export function ProbeOverviewPage() {
     return normalizeList(tasksData);
   }, [tasksData]);
 
+  const probeTasksData = useMemo(() => {
+    if (!isTenant) return adminProbeTasksData;
+    return taskList.flatMap((task: any) =>
+      (Array.isArray(task?.probeIds) ? task.probeIds : []).map((probeId: any) => ({
+        taskId: task.id,
+        probeId,
+      })),
+    );
+  }, [adminProbeTasksData, isTenant, taskList]);
+
   const requestedProbeId = pickText(search.probeId);
   const fallbackProbeId = probeList.length > 0 ? String(probeList[0].id) : "";
   const selectedProbeId =
@@ -600,11 +629,11 @@ export function ProbeOverviewPage() {
     if (!selectedProbeId) return;
     if (requestedProbeId === selectedProbeId) return;
     navigate({
-      to: "/probe-overview",
-      search: { probeId: selectedProbeId },
+      to: `${routePrefix}/probe-overview` as any,
+      search: { probeId: selectedProbeId } as any,
       replace: true,
     });
-  }, [navigate, requestedProbeId, selectedProbeId]);
+  }, [navigate, requestedProbeId, routePrefix, selectedProbeId]);
 
   const selectedProbe = selectedProbeId ? probeMap.get(selectedProbeId) : undefined;
 
@@ -670,15 +699,19 @@ export function ProbeOverviewPage() {
   }, [deferredSearchText, probeTasks, typeFilter]);
 
   const handleRefresh = async () => {
-    await Promise.all([refetchTasks(), refetchProbes(), refetchProbeTasks()]);
+    await Promise.all([
+      refetchTasks(),
+      refetchProbes(),
+      ...(isTenant ? [] : [refetchProbeTasks()]),
+    ]);
     if (selectedProbeId) {
       await queryClient.invalidateQueries({
-        queryKey: ["probe-task-trend", selectedProbeId],
+        queryKey: ["probe-task-trend", isTenant ? "tenant" : "admin", selectedProbeId],
       });
     }
   };
 
-  const isLoading = tasksLoading || probesLoading || relationsLoading;
+  const isLoading = tasksLoading || probesLoading || (!isTenant && relationsLoading);
 
   return (
     <div className="page-shell overflow-hidden">
@@ -690,8 +723,8 @@ export function ProbeOverviewPage() {
             value={selectedProbeId || undefined}
             onValueChange={(value) =>
               navigate({
-                to: "/probe-overview",
-                search: { probeId: value },
+                to: `${routePrefix}/probe-overview` as any,
+                search: { probeId: value } as any,
               })
             }
             disabled={probeList.length === 0}

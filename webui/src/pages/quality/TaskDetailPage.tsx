@@ -35,6 +35,7 @@ import {
   TooltipTrigger,
 } from "@/components/ui/tooltip";
 import { apiGet } from "@/lib/api";
+import { useWorkspace } from "@/lib/workspace";
 import {
   alignPointsToTimeline,
   buildAlignedTimeline,
@@ -474,6 +475,7 @@ function decorateRowsWithProbeMeta(
 export function TaskDetailPage() {
   const search = useSearch({ strict: false }) as any;
   const navigate = useNavigate();
+  const { isTenant, routePrefix } = useWorkspace();
   const taskId = search.id;
 
   const [timeRange, setTimeRange] = useState<TimeRangePreset>("24h");
@@ -516,6 +518,7 @@ export function TaskDetailPage() {
   } = useQuery<TaskDetailResponse>({
     queryKey: [
       "task-detail",
+      isTenant ? "tenant" : "admin",
       taskId,
       dataMode,
       timeRange,
@@ -524,16 +527,53 @@ export function TaskDetailPage() {
       probeFilter,
       showSnapshotCard,
     ],
-    queryFn: () => {
+    queryFn: async () => {
       const { start, end } = buildQueryTimeRange();
-      const params: Record<string, string | number> = { start, end };
+      if (!isTenant) {
+        const params: Record<string, string | number> = { start, end };
+        if (probeFilter !== "all") {
+          params.probeId = probeFilter;
+        }
+        if (showSnapshotCard) {
+          params.includeSnapshot = 1;
+        }
+        return apiGet(`/tasks/${taskId}/detail-series`, params);
+      }
+      const [task, probesRaw] = await Promise.all([
+        apiGet(`/tenant/tasks/${taskId}`),
+        apiGet("/tenant/probes"),
+      ]);
+      const tt = normalizeTaskType(task?.taskType);
+      const logParams: Record<string, string | number> = {
+        taskId,
+        start,
+        end,
+        page: 1,
+        pageSize: 500,
+      };
       if (probeFilter !== "all") {
-        params.probeId = probeFilter;
+        logParams.probeId = probeFilter;
       }
-      if (showSnapshotCard) {
-        params.includeSnapshot = 1;
-      }
-      return apiGet(`/tasks/${taskId}/detail-series`, params);
+      const logsResp = tt
+        ? await apiGet(`/tenant/observability/logs/${tt}`, logParams)
+        : { rows: [] };
+      const rows = normalizeList(logsResp);
+      const taskProbeSet = new Set(
+        (Array.isArray(task?.probeIds) ? task.probeIds : []).map((id: any) => Number(id)),
+      );
+      const probes: TaskDetailProbe[] = normalizeList(probesRaw)
+        .filter((p: any) => taskProbeSet.size === 0 || taskProbeSet.has(Number(p?.id)))
+        .map((p: any) => ({
+          probeId: Number(p.id),
+          probeName: p.name || `探针-${p.id}`,
+        }));
+      return {
+        task,
+        summary: buildSummaryFromRows(rows, tt),
+        probes,
+        snapshots: rows,
+        series: { items: rows },
+      };
     },
     enabled: !!taskId,
     refetchInterval: autoRefreshEnabled ? REALTIME_REFRESH_MS : false,
@@ -846,7 +886,7 @@ export function TaskDetailPage() {
             variant="ghost"
             size="icon"
             className="h-8 w-8"
-            onClick={() => navigate({ to: "/task-overview" })}
+            onClick={() => navigate({ to: `${routePrefix}/task-overview` as any })}
           >
             <ArrowLeft className="h-5 w-5" />
           </Button>

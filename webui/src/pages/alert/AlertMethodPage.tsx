@@ -14,6 +14,15 @@ import {
 import { toast } from "sonner";
 
 import { apiDelete, apiGet, apiPost, apiPut } from "@/lib/api";
+import { useWorkspace } from "@/lib/workspace";
+import {
+  channelNames,
+  channelName,
+  supportsSigning,
+  methodPayload,
+  tokenLabels,
+  type NotificationChannel,
+} from "@/lib/tenantNotifications";
 import { TablePagination } from "@/components/common/TablePagination";
 import { useTablePagination } from "@/hooks/use-table-pagination";
 import { Badge } from "@/components/ui/badge";
@@ -274,6 +283,8 @@ function actionToForm(item: any): ActionFormState {
 export function AlertMethodPage() {
   const { t } = useTranslation();
   const qc = useQueryClient();
+  const { isTenant, canWrite } = useWorkspace();
+  const editable = !isTenant || canWrite;
 
   const [searchQuery, setSearchQuery] = useState("");
   const [dimensionFilter, setDimensionFilter] = useState("all");
@@ -282,18 +293,36 @@ export function AlertMethodPage() {
   const [deleteTarget, setDeleteTarget] = useState<any>(null);
   const [testingActionID, setTestingActionID] = useState<number | null>(null);
   const [form, setForm] = useState<ActionFormState>(DEFAULT_ACTION_FORM);
+  const [tenantForm, setTenantForm] = useState<{
+    name: string;
+    channel: NotificationChannel;
+    enabled: boolean;
+    webhook: string;
+    signingSecret: string;
+    token: string;
+    chatId: string;
+  }>({
+    name: "",
+    channel: "inbox",
+    enabled: true,
+    webhook: "",
+    signingSecret: "",
+    token: "",
+    chatId: "",
+  });
 
   const {
     data: methods = [],
     isLoading,
     refetch,
   } = useQuery({
-    queryKey: ["actions"],
-    queryFn: () => apiGet("/actions"),
+    queryKey: ["actions", isTenant ? "tenant" : "admin"],
+    queryFn: () => apiGet(isTenant ? "/tenant/ops/methods" : "/actions"),
   });
   const { data: dimensions = [] } = useQuery({
     queryKey: ["dimensions"],
     queryFn: () => apiGet("/dimensions"),
+    enabled: !isTenant,
   });
   const dimensionNameMap = useMemo(() => {
     const map: Record<number, string> = {};
@@ -304,7 +333,8 @@ export function AlertMethodPage() {
   }, [dimensions]);
 
   const createActionMut = useMutation({
-    mutationFn: (payload: any) => apiPost("/actions", payload),
+    mutationFn: (payload: any) =>
+      apiPost(isTenant ? "/tenant/ops/methods" : "/actions", payload),
     onSuccess: () => {
       toast.success("告警方式创建成功");
       setDialogOpen(false);
@@ -315,8 +345,8 @@ export function AlertMethodPage() {
   });
 
   const updateActionMut = useMutation({
-    mutationFn: ({ id, payload }: { id: number; payload: any }) =>
-      apiPut(`/actions/${id}`, payload),
+    mutationFn: ({ id, payload }: { id: number | string; payload: any }) =>
+      apiPut(isTenant ? `/tenant/ops/methods/${id}` : `/actions/${id}`, payload),
     onSuccess: () => {
       toast.success("告警方式更新成功");
       setDialogOpen(false);
@@ -346,9 +376,9 @@ export function AlertMethodPage() {
   });
 
   const filteredMethods = (Array.isArray(methods) ? methods : [])
-    .filter((m: any) => inferActionKind(m) === "channel")
+    .filter((m: any) => isTenant || inferActionKind(m) === "channel")
     .filter((m: any) =>
-      dimensionFilter === "all"
+      isTenant || dimensionFilter === "all"
         ? true
         : Number(m.dimensionId || 0) === Number(dimensionFilter),
     )
@@ -356,7 +386,8 @@ export function AlertMethodPage() {
       const keyword = searchQuery.toLowerCase();
       return (
         (m.name || "").toLowerCase().includes(keyword) ||
-        (m.actionType || "").toLowerCase().includes(keyword)
+        (m.actionType || "").toLowerCase().includes(keyword) ||
+        channelName(m.channel).toLowerCase().includes(keyword)
       );
     });
 
@@ -372,6 +403,19 @@ export function AlertMethodPage() {
 
   const openNew = () => {
     setEditingItem(null);
+    if (isTenant) {
+      setTenantForm({
+        name: "",
+        channel: "inbox",
+        enabled: true,
+        webhook: "",
+        signingSecret: "",
+        token: "",
+        chatId: "",
+      });
+      setDialogOpen(true);
+      return;
+    }
     setForm({
       ...DEFAULT_ACTION_FORM,
       kind: "channel",
@@ -382,6 +426,19 @@ export function AlertMethodPage() {
 
   const openEdit = (item: any) => {
     setEditingItem(item);
+    if (isTenant) {
+      setTenantForm({
+        name: item.name || "",
+        channel: (item.channel || "inbox") as NotificationChannel,
+        enabled: item.enabled !== false,
+        webhook: "",
+        signingSecret: "",
+        token: "",
+        chatId: "",
+      });
+      setDialogOpen(true);
+      return;
+    }
     setForm({
       ...actionToForm(item),
       kind: "channel",
@@ -390,6 +447,36 @@ export function AlertMethodPage() {
   };
 
   const submitAction = () => {
+    if (isTenant) {
+      if (!tenantForm.name.trim()) {
+        toast.error("方式名称不能为空");
+        return;
+      }
+      let payload: any;
+      try {
+        payload = methodPayload(
+          tenantForm.name,
+          tenantForm.enabled,
+          tenantForm.channel,
+          {
+            webhook: tenantForm.webhook,
+            signingSecret: tenantForm.signingSecret,
+            token: tenantForm.token,
+            chatId: tenantForm.chatId,
+          },
+          !!editingItem,
+        );
+      } catch (e: any) {
+        toast.error(e?.message || "参数不合法");
+        return;
+      }
+      if (editingItem?.id) {
+        updateActionMut.mutate({ id: editingItem.id, payload });
+      } else {
+        createActionMut.mutate(payload);
+      }
+      return;
+    }
     if (!form.name.trim()) {
       toast.error("方式名称不能为空");
       return;
@@ -436,19 +523,21 @@ export function AlertMethodPage() {
               onChange={(e) => setSearchQuery(e.target.value)}
             />
           </div>
-          <Select value={dimensionFilter} onValueChange={setDimensionFilter}>
-            <SelectTrigger className="w-40">
-              <SelectValue placeholder="筛选维度" />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value="all">全部维度</SelectItem>
-              {(Array.isArray(dimensions) ? dimensions : []).map((dim: any) => (
-                <SelectItem key={dim.id} value={String(dim.id)}>
-                  {dim.name}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
+          {!isTenant && (
+            <Select value={dimensionFilter} onValueChange={setDimensionFilter}>
+              <SelectTrigger className="w-40">
+                <SelectValue placeholder="筛选维度" />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="all">全部维度</SelectItem>
+                {(Array.isArray(dimensions) ? dimensions : []).map((dim: any) => (
+                  <SelectItem key={dim.id} value={String(dim.id)}>
+                    {dim.name}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          )}
           <Tooltip>
             <TooltipTrigger asChild>
               <Button variant="outline" size="icon" onClick={() => refetch()}>
@@ -457,35 +546,43 @@ export function AlertMethodPage() {
             </TooltipTrigger>
             <TooltipContent>刷新</TooltipContent>
           </Tooltip>
-          <Button onClick={openNew}>
-            <Plus className="mr-2 h-4 w-4" />
-            新建方式
-          </Button>
+          {editable && (
+            <Button onClick={openNew}>
+              <Plus className="mr-2 h-4 w-4" />
+              新建方式
+            </Button>
+          )}
         </div>
       </div>
 
       <div className="flex-1">
         <Card className="overflow-hidden">
           <div className="overflow-x-auto">
-            <Table className="min-w-[980px]">
+            <Table className={isTenant ? "" : "min-w-[980px]"}>
               <TableHeader>
                 <TableRow>
                   <TableHead className="w-[80px]">ID</TableHead>
                   <TableHead>{t("common.name")}</TableHead>
                   <TableHead>类型</TableHead>
-                  <TableHead>维度</TableHead>
-                  <TableHead>限流</TableHead>
+                  {!isTenant && (
+                    <>
+                      <TableHead>维度</TableHead>
+                      <TableHead>限流</TableHead>
+                    </>
+                  )}
                   <TableHead>{t("common.status")}</TableHead>
-                  <TableHead className="text-right w-[160px]">
-                    {t("common.actions")}
-                  </TableHead>
+                  {editable && (
+                    <TableHead className="text-right w-[160px]">
+                      {t("common.actions")}
+                    </TableHead>
+                  )}
                 </TableRow>
               </TableHeader>
               <TableBody>
                 {isLoading ? (
                   <TableRow>
                     <TableCell
-                      colSpan={7}
+                      colSpan={isTenant ? (editable ? 5 : 4) : 7}
                       className="h-32 text-center text-muted-foreground"
                     >
                       <Loader2 className="mx-auto h-5 w-5 animate-spin" />
@@ -494,7 +591,7 @@ export function AlertMethodPage() {
                 ) : filteredMethods.length === 0 ? (
                   <TableRow>
                     <TableCell
-                      colSpan={7}
+                      colSpan={isTenant ? (editable ? 5 : 4) : 7}
                       className="h-32 text-center text-muted-foreground"
                     >
                       {t("common.noData")}
@@ -504,7 +601,7 @@ export function AlertMethodPage() {
                   pagedMethods.map((m: any) => {
                     return (
                       <TableRow key={m.id}>
-                        <TableCell className="font-mono text-muted-foreground">
+                        <TableCell className="font-mono text-xs text-muted-foreground">
                           {m.id}
                         </TableCell>
                         <TableCell>
@@ -515,16 +612,20 @@ export function AlertMethodPage() {
                         </TableCell>
                         <TableCell>
                           <Badge variant="secondary" className="font-mono">
-                            {actionTypeLabel(m.actionType)}
+                            {isTenant ? channelName(m.channel) : actionTypeLabel(m.actionType)}
                           </Badge>
                         </TableCell>
-                        <TableCell>
-                          {Number(m.dimensionId || 0) > 0
-                            ? dimensionNameMap[Number(m.dimensionId)] ||
-                              `维度#${m.dimensionId}`
-                            : "-"}
-                        </TableCell>
-                        <TableCell>{m.rateLimitSeconds || 0}s</TableCell>
+                        {!isTenant && (
+                          <>
+                            <TableCell>
+                              {Number(m.dimensionId || 0) > 0
+                                ? dimensionNameMap[Number(m.dimensionId)] ||
+                                  `维度#${m.dimensionId}`
+                                : "-"}
+                            </TableCell>
+                            <TableCell>{m.rateLimitSeconds || 0}s</TableCell>
+                          </>
+                        )}
                         <TableCell>
                           {m.enabled !== false ? (
                             <Badge variant="secondary">启用</Badge>
@@ -532,46 +633,70 @@ export function AlertMethodPage() {
                             <Badge variant="secondary">停用</Badge>
                           )}
                         </TableCell>
-                        <TableCell>
-                          <div className="flex justify-end gap-1">
-                            <Button
-                              variant="ghost"
-                              size="icon"
-                              className="text-muted-foreground hover:text-foreground"
-                              onClick={() => {
-                                setTestingActionID(m.id);
-                                testActionMut.mutate(m.id);
-                              }}
-                              disabled={
-                                testActionMut.isPending &&
-                                testingActionID === m.id
-                              }
-                            >
-                              {testActionMut.isPending &&
-                              testingActionID === m.id ? (
-                                <Loader2 className="h-4 w-4 animate-spin" />
+                        {editable && (
+                          <TableCell>
+                            <div className="flex justify-end items-center gap-1">
+                              {isTenant ? (
+                                <Switch
+                                  size="sm"
+                                  checked={m.enabled !== false}
+                                  disabled={updateActionMut.isPending}
+                                  onCheckedChange={(checked) =>
+                                    updateActionMut.mutate({
+                                      id: m.id,
+                                      payload: methodPayload(
+                                        m.name,
+                                        !!checked,
+                                        (m.channel || "inbox") as NotificationChannel,
+                                        {},
+                                        true,
+                                      ),
+                                    })
+                                  }
+                                />
                               ) : (
-                                <Volume2 className="h-4 w-4" />
+                                <Button
+                                  variant="ghost"
+                                  size="icon"
+                                  className="text-muted-foreground hover:text-foreground"
+                                  onClick={() => {
+                                    setTestingActionID(m.id);
+                                    testActionMut.mutate(m.id);
+                                  }}
+                                  disabled={
+                                    testActionMut.isPending &&
+                                    testingActionID === m.id
+                                  }
+                                >
+                                  {testActionMut.isPending &&
+                                  testingActionID === m.id ? (
+                                    <Loader2 className="h-4 w-4 animate-spin" />
+                                  ) : (
+                                    <Volume2 className="h-4 w-4" />
+                                  )}
+                                </Button>
                               )}
-                            </Button>
-                            <Button
-                              variant="ghost"
-                              size="icon"
-                              className="text-muted-foreground hover:text-foreground"
-                              onClick={() => openEdit(m)}
-                            >
-                              <Pencil className="h-4 w-4" />
-                            </Button>
-                            <Button
-                              variant="ghost"
-                              size="icon"
-                              className="text-muted-foreground hover:text-destructive"
-                              onClick={() => setDeleteTarget(m)}
-                            >
-                              <Trash2 className="h-4 w-4" />
-                            </Button>
-                          </div>
-                        </TableCell>
+                              <Button
+                                variant="ghost"
+                                size="icon"
+                                className="text-muted-foreground hover:text-foreground"
+                                onClick={() => openEdit(m)}
+                              >
+                                <Pencil className="h-4 w-4" />
+                              </Button>
+                              {!isTenant && (
+                                <Button
+                                  variant="ghost"
+                                  size="icon"
+                                  className="text-muted-foreground hover:text-destructive"
+                                  onClick={() => setDeleteTarget(m)}
+                                >
+                                  <Trash2 className="h-4 w-4" />
+                                </Button>
+                              )}
+                            </div>
+                          </TableCell>
+                        )}
                       </TableRow>
                     );
                   })
@@ -593,7 +718,7 @@ export function AlertMethodPage() {
       </div>
 
       <Dialog open={dialogOpen} onOpenChange={setDialogOpen}>
-        <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-[900px]">
+        <DialogContent className={isTenant ? "max-h-[90vh] overflow-y-auto sm:max-w-[560px]" : "max-h-[90vh] overflow-y-auto sm:max-w-[900px]"}>
           <DialogHeader>
             <DialogTitle>
               {editingItem ? "编辑告警方式" : "新建告警方式"}
@@ -601,9 +726,150 @@ export function AlertMethodPage() {
             <DialogDescription>配置通知渠道参数。</DialogDescription>
           </DialogHeader>
 
-          <div className="grid gap-4 py-2">
-            <div className="grid gap-2">
-              <Label>名称</Label>
+          {isTenant ? (
+            <div className="grid gap-4 py-2">
+              <div className="grid gap-2">
+                <Label>名称</Label>
+                <Input
+                  maxLength={256}
+                  value={tenantForm.name}
+                  onChange={(e) =>
+                    setTenantForm((prev) => ({ ...prev, name: e.target.value }))
+                  }
+                />
+              </div>
+              <div className="grid gap-2">
+                <Label>渠道类型</Label>
+                <Select
+                  value={tenantForm.channel}
+                  disabled={!!editingItem}
+                  onValueChange={(v) =>
+                    setTenantForm((prev) => ({
+                      ...prev,
+                      channel: v as NotificationChannel,
+                      webhook: "",
+                      signingSecret: "",
+                      token: "",
+                      chatId: "",
+                    }))
+                  }
+                >
+                  <SelectTrigger>
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {Object.entries(channelNames).map(([id, label]) => (
+                      <SelectItem key={id} value={id}>
+                        {label}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+              {tokenLabels[tenantForm.channel] && (
+                <>
+                  <div className="grid gap-2">
+                    <Label>{tokenLabels[tenantForm.channel]}</Label>
+                    <Input
+                      type="password"
+                      autoComplete="new-password"
+                      spellCheck={false}
+                      value={tenantForm.token}
+                      onChange={(e) =>
+                        setTenantForm((prev) => ({ ...prev, token: e.target.value }))
+                      }
+                    />
+                  </div>
+                  {tenantForm.channel === "telegram" && (
+                    <div className="grid gap-2">
+                      <Label>Chat ID</Label>
+                      <Input
+                        type="password"
+                        autoComplete="new-password"
+                        spellCheck={false}
+                        value={tenantForm.chatId}
+                        onChange={(e) =>
+                          setTenantForm((prev) => ({ ...prev, chatId: e.target.value }))
+                        }
+                      />
+                    </div>
+                  )}
+                  {editingItem && (
+                    <p className="text-xs text-muted-foreground">
+                      {tenantForm.channel === "telegram"
+                        ? "留空沿用当前凭据。更换时请同时填写 Bot Token 和 Chat ID。"
+                        : "留空沿用当前凭据。"}
+                    </p>
+                  )}
+                </>
+              )}
+              {tenantForm.channel !== "inbox" && !tokenLabels[tenantForm.channel] && (
+                <>
+                  <div className="grid gap-2">
+                    <Label>
+                      {tenantForm.channel === "slack"
+                        ? "Slack Incoming Webhook"
+                        : `${channelNames[tenantForm.channel]}机器人 Webhook`}
+                    </Label>
+                    <Input
+                      type="password"
+                      autoComplete="new-password"
+                      spellCheck={false}
+                      maxLength={2048}
+                      value={tenantForm.webhook}
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        setTenantForm((prev) => ({
+                          ...prev,
+                          webhook: val,
+                          signingSecret: val.trim() ? prev.signingSecret : "",
+                        }));
+                      }}
+                    />
+                    {editingItem && (
+                      <p className="text-xs text-muted-foreground">
+                        留空沿用当前凭据。输入新地址会替换该渠道的凭据。
+                      </p>
+                    )}
+                  </div>
+                  {supportsSigning(tenantForm.channel) && (
+                    <div className="grid gap-2">
+                      <Label>签名密钥（可选）</Label>
+                      <Input
+                        type="password"
+                        autoComplete="new-password"
+                        spellCheck={false}
+                        disabled={!tenantForm.webhook.trim()}
+                        maxLength={512}
+                        value={tenantForm.signingSecret}
+                        onChange={(e) =>
+                          setTenantForm((prev) => ({
+                            ...prev,
+                            signingSecret: e.target.value,
+                          }))
+                        }
+                      />
+                      <p className="text-xs text-muted-foreground">
+                        机器人已开启签名时，填写与此地址配套的密钥。
+                      </p>
+                    </div>
+                  )}
+                </>
+              )}
+              <div className="flex items-center justify-between rounded border p-3">
+                <Label>启用渠道</Label>
+                <Switch
+                  checked={tenantForm.enabled}
+                  onCheckedChange={(checked) =>
+                    setTenantForm((prev) => ({ ...prev, enabled: !!checked }))
+                  }
+                />
+              </div>
+            </div>
+          ) : (
+            <div className="grid gap-4 py-2">
+              <div className="grid gap-2">
+                <Label>名称</Label>
               <Input
                 value={form.name}
                 onChange={(e) =>
@@ -880,6 +1146,7 @@ export function AlertMethodPage() {
               </div>
             )}
           </div>
+          )}
 
           <DialogFooter>
             <Button variant="outline" onClick={() => setDialogOpen(false)}>

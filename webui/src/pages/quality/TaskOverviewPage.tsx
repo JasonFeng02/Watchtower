@@ -25,6 +25,7 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { apiGet } from "@/lib/api";
+import { useWorkspace } from "@/lib/workspace";
 import { getTaskTypeLabel, normalizeTaskType } from "@/lib/taskType";
 import {
   alignPointsToTimeline,
@@ -117,6 +118,7 @@ function getTaskTarget(task: any) {
     params?.host ||
     params?.domainName ||
     params?.domain_name ||
+    task?.target ||
     "-"
   );
 }
@@ -269,8 +271,13 @@ function TaskHealthCard({
   probeTaskMap: Map<string, any>;
 }) {
   const navigate = useNavigate();
+  const { isTenant, routePrefix } = useWorkspace();
   const taskType = normalizeTaskType(task?.taskType);
-  const metricEndpoint = getTaskMetricEndpoint(taskType);
+  const metricEndpoint = isTenant
+    ? taskType
+      ? `/tenant/observability/logs/${taskType}`
+      : undefined
+    : getTaskMetricEndpoint(taskType);
 
   const end = dayjs().valueOf();
   const start = dayjs().subtract(24, "hour").valueOf();
@@ -279,7 +286,7 @@ function TaskHealthCard({
     isLoading,
     isError,
   } = useQuery({
-    queryKey: ["task-health-raw", task.id, taskType],
+    queryKey: ["task-health-raw", isTenant ? "tenant" : "admin", task.id, taskType],
     queryFn: () =>
       apiGet(metricEndpoint as string, {
         taskId: task.id,
@@ -439,7 +446,9 @@ function TaskHealthCard({
   return (
     <Card
       className="group cursor-pointer"
-      onClick={() => navigate({ to: "/task-detail", search: { id: task.id } })}
+      onClick={() =>
+        navigate({ to: `${routePrefix}/task-detail` as any, search: { id: task.id } as any })
+      }
     >
       <CardHeader className="space-y-0 p-4 pb-2">
         <div className="flex items-start justify-between">
@@ -485,36 +494,49 @@ function TaskHealthCard({
 
 export function TaskOverviewPage() {
   const navigate = useNavigate();
+  const { isTenant, routePrefix } = useWorkspace();
   const [viewMode, setViewMode] = useState<"list" | "card">("card");
   const [searchText, setSearchText] = useState("");
   const [typeFilter, setTypeFilter] = useState("all");
   const [dimensionFilter, setDimensionFilter] = useState("all");
 
   const { data: tasks, isLoading, refetch } = useQuery({
-    queryKey: ["tasks"],
-    queryFn: () => apiGet("/tasks"),
+    queryKey: ["tasks", isTenant ? "tenant" : "admin"],
+    queryFn: () => apiGet(isTenant ? "/tenant/tasks" : "/tasks"),
     refetchInterval: AUTO_REFRESH_MS,
   });
   const { data: probesData = [] } = useQuery({
-    queryKey: ["probes"],
-    queryFn: () => apiGet("/prober"),
+    queryKey: ["probes", isTenant ? "tenant" : "admin"],
+    queryFn: () => apiGet(isTenant ? "/tenant/probes" : "/prober"),
     refetchInterval: AUTO_REFRESH_MS,
   });
   const { data: probeTasksData = [] } = useQuery({
     queryKey: ["probe-tasks"],
     queryFn: () => apiGet("/relation/prober-task"),
+    enabled: !isTenant,
     refetchInterval: AUTO_REFRESH_MS,
   });
   const { data: dimensions = [] } = useQuery({
-    queryKey: ["dimensions"],
-    queryFn: () => apiGet("/dimensions"),
+    queryKey: ["dimensions", isTenant ? "tenant" : "admin"],
+    queryFn: () => apiGet(isTenant ? "/tenant/dimensions" : "/dimensions"),
     refetchInterval: AUTO_REFRESH_MS,
   });
-  const { data: taskDimensions = [] } = useQuery({
+  const { data: adminTaskDimensions = [] } = useQuery({
     queryKey: ["task-dimensions"],
     queryFn: () => apiGet("/relation/task-dimension"),
+    enabled: !isTenant,
     refetchInterval: AUTO_REFRESH_MS,
   });
+
+  const taskDimensions = useMemo(() => {
+    if (!isTenant) return adminTaskDimensions;
+    return (Array.isArray(dimensions) ? dimensions : []).flatMap((dim: any) =>
+      (Array.isArray(dim?.taskIds) ? dim.taskIds : []).map((taskId: any) => ({
+        dimensionId: dim.id,
+        taskId,
+      })),
+    );
+  }, [adminTaskDimensions, dimensions, isTenant]);
 
   const probeMap = useMemo(() => {
     const map = new Map<string, any>();
@@ -709,8 +731,8 @@ export function TaskOverviewPage() {
                           className="gap-1"
                           onClick={() =>
                             navigate({
-                              to: "/task-detail",
-                              search: { id: task.id },
+                              to: `${routePrefix}/task-detail` as any,
+                              search: { id: task.id } as any,
                             })
                           }
                         >

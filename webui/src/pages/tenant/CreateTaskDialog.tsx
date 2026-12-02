@@ -2,7 +2,7 @@ import { useState, type FormEvent } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { TaskParamsForm, defaultParams, normalizeTaskParams, validateTaskParams } from "@/components/task/TaskParamsForm";
-import { ProbeChoices, type TenantProbe } from "./ProbeChoices";
+import { ProbeChoices, type TenantProbe } from "@/components/task/ProbeChoices";
 import { createIdempotentSubmit } from "@/lib/api";
 import type { TenantTaskOptions } from "@/lib/tenantQuota";
 import { getTaskTypeLabel } from "@/lib/taskType";

@@ -1,5 +1,6 @@
 import { useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useLocation } from "@tanstack/react-router";
 import {
   Table,
   TableBody,
@@ -45,6 +46,7 @@ import {
 } from "lucide-react";
 import { apiGet, apiPost, apiPut } from "@/lib/api";
 import { isAdminRole, isReadOnlyUser } from "@/lib/permission";
+import { useWorkspace } from "@/lib/workspace";
 import { useAuthStore } from "@/stores";
 import { toast } from "sonner";
 import { TablePagination } from "@/components/common/TablePagination";
@@ -171,9 +173,11 @@ function UserRoleBadge({ roleType }: { roleType: string }) {
 function RoleSelect({
   value,
   onChange,
+  includeAdmin = true,
 }: {
   value: UserRole;
   onChange: (value: UserRole) => void;
+  includeAdmin?: boolean;
 }) {
   return (
     <Select value={value} onValueChange={(value) => onChange(value as UserRole)}>
@@ -183,7 +187,7 @@ function RoleSelect({
       <SelectContent>
         <SelectItem value="User">租户管理员</SelectItem>
         <SelectItem value="Auditor">租户只读用户</SelectItem>
-        <SelectItem value="Admin">系统管理员</SelectItem>
+        {includeAdmin && <SelectItem value="Admin">系统管理员</SelectItem>}
       </SelectContent>
     </Select>
   );
@@ -280,7 +284,10 @@ function AccountInfoCard({
 
 export function UserPage() {
   const qc = useQueryClient();
+  const location = useLocation();
   const storedUser = useAuthStore((state) => state.user);
+  const { canWrite } = useWorkspace();
+  const isAccountView = location.pathname === "/account";
   const [searchQuery, setSearchQuery] = useState("");
   const [dialogOpen, setDialogOpen] = useState(false);
   const [selfPasswordOpen, setSelfPasswordOpen] = useState(false);
@@ -308,6 +315,9 @@ export function UserPage() {
   });
 
   const isAdmin = isAdminRole(currentUser?.roleType ?? storedUser?.roleType);
+  const isTenant = !isAdmin && !!(currentUser ?? storedUser);
+  const isManageView = !isAccountView && (isAdmin || isTenant);
+  const canManageMembers = isAdmin || (isTenant && canWrite);
 
   const {
     data: usersData = [],
@@ -317,9 +327,9 @@ export function UserPage() {
     error,
     refetch,
   } = useQuery({
-    queryKey: ["users"],
-    queryFn: () => apiGet<UserItem[]>("/users"),
-    enabled: isAdmin,
+    queryKey: ["users", isTenant ? "tenant" : "admin"],
+    queryFn: () => apiGet<UserItem[]>(isTenant ? "/tenant/members" : "/users"),
+    enabled: isManageView,
   });
 
   const tenants = useQuery({
@@ -328,13 +338,37 @@ export function UserPage() {
     enabled: isAdmin,
   });
 
+  const tenantProfile = useQuery({
+    queryKey: ["tenant", "profile"],
+    queryFn: () =>
+      apiGet<{
+        name: string;
+        usedTasks: number;
+        assignedProbes: number;
+        limits: {
+          maxTasks: number;
+          maxProbes: number;
+          maxBoundProbesPerTask: number;
+          minTaskIntervalSeconds: number;
+        };
+      }>("/tenant/profile"),
+    enabled: isTenant && isAccountView,
+  });
+
   const createMut = useMutation({
     mutationFn: (payload: {
       username: string;
       password: string;
       roleType: UserRole;
       tenantId: number;
-    }) => apiPost("/users", payload),
+    }) =>
+      isTenant
+        ? apiPost("/tenant/members", {
+            username: payload.username,
+            password: payload.password,
+            roleType: payload.roleType,
+          })
+        : apiPost("/users", payload),
     onSuccess: () => {
       toast.success("用户创建成功");
       qc.invalidateQueries({ queryKey: ["users"] });
@@ -348,10 +382,14 @@ export function UserPage() {
 
   const updateRoleMut = useMutation({
     mutationFn: (payload: { userId: number; roleType: UserRole; tenantId: number }) =>
-      apiPut(`/users/${payload.userId}/role`, {
-        roleType: payload.roleType,
-        tenantId: payload.tenantId,
-      }),
+      isTenant
+        ? apiPut(`/tenant/members/${payload.userId}/role`, {
+            roleType: payload.roleType,
+          })
+        : apiPut(`/users/${payload.userId}/role`, {
+            roleType: payload.roleType,
+            tenantId: payload.tenantId,
+          }),
     onSuccess: () => {
       toast.success("用户类型已更新");
       setRoleTarget(null);
@@ -418,7 +456,10 @@ export function UserPage() {
   } = useTablePagination(filteredUsers);
 
   const openCreate = () => {
-    setForm(initialForm);
+    setForm({
+      ...initialForm,
+      roleType: isTenant ? "Auditor" : "User",
+    });
     setDialogOpen(true);
   };
 
@@ -442,22 +483,22 @@ export function UserPage() {
       return;
     }
 
-    if (form.roleType !== "Admin" && !form.tenantId) return toast.error("请选择所属租户");
+    if (!isTenant && form.roleType !== "Admin" && !form.tenantId) return toast.error("请选择所属租户");
     createMut.mutate({
       username,
       password: form.password,
       roleType: form.roleType,
-      tenantId: form.roleType === "Admin" ? 0 : form.tenantId,
+      tenantId: isTenant || form.roleType === "Admin" ? 0 : form.tenantId,
     });
   };
 
   const handleSaveRole = () => {
     if (!roleTarget) return;
-    if (roleForm.roleType !== "Admin" && !roleForm.tenantId) return toast.error("请选择所属租户");
+    if (!isTenant && roleForm.roleType !== "Admin" && !roleForm.tenantId) return toast.error("请选择所属租户");
     updateRoleMut.mutate({
       userId: roleTarget.id,
       roleType: roleForm.roleType,
-      tenantId: roleForm.roleType === "Admin" ? 0 : roleForm.tenantId,
+      tenantId: isTenant || roleForm.roleType === "Admin" ? 0 : roleForm.tenantId,
     });
   };
 
@@ -498,7 +539,7 @@ export function UserPage() {
 
   const handleRefresh = () => {
     refetchMe();
-    if (isAdmin) {
+    if (isManageView) {
       refetch();
     }
   };
@@ -519,15 +560,17 @@ export function UserPage() {
     <div className="page-shell">
       <div className="page-header">
         <div>
-          <h2 className="page-title">{isAdmin ? "用户管理" : "我的账户"}</h2>
+          <h2 className="page-title">
+            {isAccountView ? "我的账户" : isTenant ? "租户成员" : "用户管理"}
+          </h2>
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          {isAdmin ? (
+          {isManageView ? (
             <div className="relative">
               <Search className="absolute left-2.5 top-2.5 h-4 w-4 text-muted-foreground" />
               <Input
                 type="search"
-                placeholder="搜索用户名 / 用户类型 / 登录 IP"
+                placeholder={isTenant ? "搜索成员 / 用户类型" : "搜索用户名 / 用户类型 / 登录 IP"}
                 className="w-72 pl-8"
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
@@ -546,23 +589,23 @@ export function UserPage() {
             </TooltipTrigger>
             <TooltipContent>刷新</TooltipContent>
           </Tooltip>
-          {!isAdmin ? (
+          {!isAdmin || isAccountView ? (
             <Button variant="outline" onClick={() => setSelfPasswordOpen(true)}>
               <KeyRound className="mr-2 h-4 w-4" />
               修改密码
             </Button>
           ) : null}
-          {isAdmin ? (
+          {isManageView && canManageMembers ? (
             <Button onClick={openCreate}>
               <Plus className="mr-2 h-4 w-4" />
-              创建用户
+              {isTenant ? "添加成员" : "创建用户"}
             </Button>
           ) : null}
         </div>
       </div>
 
       <div className="flex-1">
-        {isAdmin ? (
+        {isManageView ? (
           <>
             <Card className="overflow-hidden">
               <Table>
@@ -571,18 +614,24 @@ export function UserPage() {
                     <TableHead className="w-[90px]">ID</TableHead>
                     <TableHead>用户名</TableHead>
                     <TableHead>用户类型</TableHead>
-                    <TableHead>所属租户</TableHead>
+                    {!isTenant && <TableHead>所属租户</TableHead>}
                     <TableHead className="w-[220px]">最后登录时间</TableHead>
-                    <TableHead className="w-[160px]">最后登录 IP</TableHead>
-                    <TableHead className="w-[220px]">创建时间</TableHead>
-                    <TableHead className="w-[210px] text-right">操作</TableHead>
+                    {!isTenant && (
+                      <>
+                        <TableHead className="w-[160px]">最后登录 IP</TableHead>
+                        <TableHead className="w-[220px]">创建时间</TableHead>
+                      </>
+                    )}
+                    {canManageMembers && (
+                      <TableHead className="w-[210px] text-right">操作</TableHead>
+                    )}
                   </TableRow>
                 </TableHeader>
                 <TableBody>
                   {isLoading ? (
                     <TableRow>
                       <TableCell
-                        colSpan={8}
+                        colSpan={isTenant ? (canManageMembers ? 5 : 4) : 8}
                         className="h-32 text-center text-muted-foreground"
                       >
                         <Loader2 className="mx-auto h-5 w-5 animate-spin" />
@@ -591,7 +640,7 @@ export function UserPage() {
                   ) : isError ? (
                     <TableRow>
                       <TableCell
-                        colSpan={8}
+                        colSpan={isTenant ? (canManageMembers ? 5 : 4) : 8}
                         className="h-32 text-center text-destructive"
                       >
                         获取用户列表失败：
@@ -601,7 +650,7 @@ export function UserPage() {
                   ) : filteredUsers.length === 0 ? (
                     <TableRow>
                       <TableCell
-                        colSpan={8}
+                        colSpan={isTenant ? (canManageMembers ? 5 : 4) : 8}
                         className="h-32 text-center text-muted-foreground"
                       >
                         暂无数据
@@ -624,46 +673,57 @@ export function UserPage() {
                           <TableCell>
                             <UserRoleBadge roleType={String(u.roleType)} />
                           </TableCell>
-                          <TableCell>{tenants.data?.find(tenant => tenant.id === u.tenantId)?.name || (u.tenantId ? "#" + u.tenantId : "—")}</TableCell>
+                          {!isTenant && (
+                            <TableCell>{tenants.data?.find(tenant => tenant.id === u.tenantId)?.name || (u.tenantId ? "#" + u.tenantId : "—")}</TableCell>
+                          )}
                           <TableCell className="text-muted-foreground">
                             {formatDateTime(u.lastLoginAt)}
                           </TableCell>
-                          <TableCell className="font-mono text-muted-foreground">
-                            {u.lastLoginIp || "-"}
-                          </TableCell>
-                          <TableCell className="text-muted-foreground">
-                            {formatDateTime(u.createdAt)}
-                          </TableCell>
-                          <TableCell className="text-right">
-                            <div className="flex justify-end gap-2">
-                              <Button
-                                variant="outline"
-                                size="sm"
-                                onClick={() => openRole(u)}
-                              >
-                                类型
-                              </Button>
-                              {isSelf ? (
-                                <Button
-                                  variant="outline"
-                                  size="sm"
-                                  onClick={() => setSelfPasswordOpen(true)}
-                                >
-                                  <KeyRound className="mr-2 h-4 w-4" />
-                                  修改
-                                </Button>
-                              ) : (
-                                <Button
-                                  variant="outline"
-                                  size="sm"
-                                  onClick={() => setResetTarget(u)}
-                                >
-                                  <KeyRound className="mr-2 h-4 w-4" />
-                                  重置
-                                </Button>
-                              )}
-                            </div>
-                          </TableCell>
+                          {!isTenant && (
+                            <>
+                              <TableCell className="font-mono text-muted-foreground">
+                                {u.lastLoginIp || "-"}
+                              </TableCell>
+                              <TableCell className="text-muted-foreground">
+                                {formatDateTime(u.createdAt)}
+                              </TableCell>
+                            </>
+                          )}
+                          {canManageMembers && (
+                            <TableCell className="text-right">
+                              <div className="flex justify-end gap-2">
+                                {(!isTenant || !isSelf) && (
+                                  <Button
+                                    variant="outline"
+                                    size="sm"
+                                    onClick={() => openRole(u)}
+                                  >
+                                    类型
+                                  </Button>
+                                )}
+                                {!isTenant &&
+                                  (isSelf ? (
+                                    <Button
+                                      variant="outline"
+                                      size="sm"
+                                      onClick={() => setSelfPasswordOpen(true)}
+                                    >
+                                      <KeyRound className="mr-2 h-4 w-4" />
+                                      修改
+                                    </Button>
+                                  ) : (
+                                    <Button
+                                      variant="outline"
+                                      size="sm"
+                                      onClick={() => setResetTarget(u)}
+                                    >
+                                      <KeyRound className="mr-2 h-4 w-4" />
+                                      重置
+                                    </Button>
+                                  ))}
+                              </div>
+                            </TableCell>
+                          )}
                         </TableRow>
                       );
                     })
@@ -682,12 +742,36 @@ export function UserPage() {
             />
           </>
         ) : (
-          <AccountInfoCard
-            user={currentUser}
-            isLoading={isMeLoading}
-            isError={isMeError}
-            error={meError}
-          />
+          <div className="space-y-4">
+            <AccountInfoCard
+              user={currentUser}
+              isLoading={isMeLoading}
+              isError={isMeError}
+              error={meError}
+            />
+            {isTenant && tenantProfile.data && (
+              <Card className="max-w-3xl">
+                <CardHeader>
+                  <CardTitle>所属租户与配额（{tenantProfile.data.name}）</CardTitle>
+                </CardHeader>
+                <CardContent>
+                  <dl className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+                    {[
+                      ["任务占用", `${tenantProfile.data.usedTasks} / ${tenantProfile.data.limits.maxTasks}`],
+                      ["已分配探针", `${tenantProfile.data.assignedProbes} / ${tenantProfile.data.limits.maxProbes}`],
+                      ["单任务探针上限", tenantProfile.data.limits.maxBoundProbesPerTask],
+                      ["最短定时间隔", `${tenantProfile.data.limits.minTaskIntervalSeconds} 秒`],
+                    ].map(([label, val]) => (
+                      <div key={String(label)} className="rounded-md border p-4">
+                        <dt className="text-sm text-muted-foreground">{label}</dt>
+                        <dd className="mt-1 font-medium">{val}</dd>
+                      </div>
+                    ))}
+                  </dl>
+                </CardContent>
+              </Card>
+            )}
+          </div>
         )}
       </div>
 
@@ -742,12 +826,13 @@ export function UserPage() {
               <Label>用户类型</Label>
               <RoleSelect
                 value={form.roleType}
+                includeAdmin={!isTenant}
                 onChange={(roleType) =>
                   setForm((prev) => ({ ...prev, roleType }))
                 }
               />
             </div>
-            {form.roleType !== "Admin" && <TenantSelect tenants={tenants.data || []} value={form.tenantId}
+            {!isTenant && form.roleType !== "Admin" && <TenantSelect tenants={tenants.data || []} value={form.tenantId}
               onChange={tenantId => setForm(prev => ({ ...prev, tenantId }))} />}
           </div>
 
@@ -784,9 +869,10 @@ export function UserPage() {
             <Label>用户类型</Label>
             <RoleSelect
               value={roleForm.roleType}
+              includeAdmin={!isTenant}
               onChange={(roleType) => setRoleForm(prev => ({ ...prev, roleType }))}
             />
-            {roleForm.roleType !== "Admin" && <TenantSelect tenants={tenants.data || []} value={roleForm.tenantId}
+            {!isTenant && roleForm.roleType !== "Admin" && <TenantSelect tenants={tenants.data || []} value={roleForm.tenantId}
               onChange={tenantId => setRoleForm(prev => ({ ...prev, tenantId }))} />}
           </div>
           <DialogFooter>

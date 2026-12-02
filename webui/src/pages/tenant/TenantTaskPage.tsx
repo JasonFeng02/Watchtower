@@ -11,7 +11,7 @@ import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from "@/components/ui/dialog";
 import { Table, TableHeader, TableRow, TableHead, TableCell, TableBody } from "@/components/ui/table";
-import { ProbeChoices, type TenantProbe } from "./ProbeChoices";
+import { ProbeChoices, type TenantProbe } from "@/components/task/ProbeChoices";
 import { CreateTaskDialog } from "./CreateTaskDialog";
 
 interface TenantTask {

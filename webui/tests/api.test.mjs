@@ -63,16 +63,16 @@ test('tenant navigation maps real platform sidebar leaves and denies platform UR
   const platform = new Set(Array.from(sidebar.slice(sidebar.indexOf("const navGroups"), sidebar.indexOf("const tenantLabels")).matchAll(/path: "\/([^"]+)"/g), m => m[1]));
   const tenant = Object.keys(tenantFeatures);
   assert.equal(platform.size, 40);
-  assert.equal(tenant.length, 27);
+  assert.equal(tenant.length, 24);
   for (const feature of tenant) assert(platform.has(feature), feature);
   assert.deepEqual([...platform].filter(path => !tenant.includes(path)).sort(),
-    ['config-snapshots','diagnostics','incident-response','ipam','ipam-assets','ipam-overview','ipam-vlans','prober','site','site-profile','sys','timeline','topology']);
+    ['config-snapshots','diagnostics','incident-response','ipam','ipam-assets','ipam-overview','ipam-vlans','prober','retention','security-policies','site','site-profile','sys','tenants','timeline','topology']);
   for (const role of ['User', 'Auditor']) {
-    for (const path of ['/tenant/incident-response', '/tenant/timeline', '/incident-response', '/timeline']) {
+    for (const path of ['/tenant/incident-response', '/tenant/timeline', '/incident-response', '/timeline', '/tenant/tenants', '/tenant/security-policies', '/tenant/retention']) {
       assert.equal(canVisitWorkspacePath(role, path), false);
     }
     assert.equal(homeForRole(role), '/tenant/overview');
-    for (const path of ['/tenant/tasks', '/tenant/tasks/', '/account', ...tenant.map(path => '/tenant/'+path)]) {
+    for (const path of ['/tenant/tasks', '/tenant/tasks/', '/tenant/task-detail', '/account', ...tenant.map(path => '/tenant/'+path)]) {
       assert.equal(canVisitWorkspacePath(role, path), true);
     }
     for (const path of ['/overview', '/tenants/2/tasks', '/sys', '/prober', '/user', '/unknown', '/ipam', '/ipam-vlans', '/ipam-overview', '/ipam-assets', '/tenant/ipam', '/tenant/ipam-vlans', '/tenant/ipam-overview', '/tenant/ipam-assets','/tenant/sites','/tenant/site','/tenant/site-profile','/tenant/topology','/tenant/diagnostics','/tenant/sys', '/tenant/logs/unknown', '/tenant/__proto__']) {
@@ -115,4 +115,12 @@ test('a submission reuses its key on retry and generates a new key for another d
   assert.match(keys[0], /^[0-9a-f]{32}$/);
   assert.notEqual(keys[0], keys[2]);
   assert.notEqual(keys[0], keys[3]);
+});
+
+test('tenant log pages enable the same custom field filters as main log pages', async () => {
+  const sharedLogs = await readFile(new URL('../src/pages/logs/shared.tsx', import.meta.url), 'utf8');
+  assert.equal(sharedLogs.includes('!isTenant && customFilters'), false);
+  assert.match(sharedLogs, /\{customFilters\.map\(\(filter\) =>/);
+  assert.match(sharedLogs, /const params: Record<string, string \| number> = isTenant \? \{\} : \{ \.\.\.search \};/);
+  assert.doesNotMatch(sharedLogs, /if \(!isTenant\) \{\s*for \(const filter of customFilters\)/);
 });

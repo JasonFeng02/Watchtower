@@ -4,6 +4,7 @@ import { AlertTriangle, CheckCircle2, Loader2, RotateCw } from "lucide-react";
 import { toast } from "sonner";
 
 import { apiGet, apiPut } from "@/lib/api";
+import { useWorkspace } from "@/lib/workspace";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
@@ -17,7 +18,7 @@ import {
 } from "@/components/ui/table";
 
 function statusBadge(status: string) {
-  if (status === "ack") return <Badge variant="secondary">已确认</Badge>;
+  if (status === "ack" || status === "acknowledged") return <Badge variant="secondary">已确认</Badge>;
   return <Badge variant="destructive">触发中</Badge>;
 }
 
@@ -45,20 +46,34 @@ function alertObjectName(row: any) {
 
 export function ActiveAlertsPage() {
   const qc = useQueryClient();
+  const { isTenant, canWrite } = useWorkspace();
+  const showActions = !isTenant || canWrite;
   const {
     data = [],
     isLoading,
     isFetching,
     refetch,
   } = useQuery({
-    queryKey: ["alerts-active"],
-    queryFn: () => apiGet("/alerts/active"),
+    queryKey: ["alerts-active", isTenant ? "tenant" : "admin"],
+    queryFn: () => apiGet(isTenant ? "/tenant/ops/active-alerts" : "/alerts/active"),
     refetchInterval: 15000,
   });
+  const { data: tenantTasks = [] } = useQuery({
+    queryKey: ["tasks", "tenant"],
+    queryFn: () => apiGet<any[]>("/tenant/tasks"),
+    enabled: isTenant,
+  });
+  const { data: tenantProbes = [] } = useQuery({
+    queryKey: ["probes", "tenant"],
+    queryFn: () => apiGet<any[]>("/tenant/probes"),
+    enabled: isTenant,
+  });
+  const taskNameMap = new Map((Array.isArray(tenantTasks) ? tenantTasks : []).map((t: any) => [Number(t.id), t.name]));
+  const probeNameMap = new Map((Array.isArray(tenantProbes) ? tenantProbes : []).map((p: any) => [Number(p.id), p.name]));
 
   const updateStatus = useMutation({
     mutationFn: ({ id, status }: { id: string; status: string }) =>
-      apiPut(`/alerts/${id}`, { status }),
+      apiPut(isTenant ? `/tenant/ops/alert-records/${id}` : `/alerts/${id}`, { status }),
     onSuccess: () => {
       toast.success("告警状态已更新");
       qc.invalidateQueries({ queryKey: ["alerts-active"] });
@@ -90,14 +105,14 @@ export function ActiveAlertsPage() {
               <TableHead>级别</TableHead>
               <TableHead>状态</TableHead>
               <TableHead className="text-right">次数</TableHead>
-              <TableHead className="w-[180px] text-right">处理</TableHead>
+              {showActions && <TableHead className="w-[180px] text-right">处理</TableHead>}
             </TableRow>
           </TableHeader>
           <TableBody>
             {isLoading ? (
               <TableRow>
                 <TableCell
-                  colSpan={8}
+                  colSpan={showActions ? 8 : 7}
                   className="h-32 text-center text-muted-foreground"
                 >
                   <Loader2 className="mx-auto h-5 w-5 animate-spin" />
@@ -106,7 +121,7 @@ export function ActiveAlertsPage() {
             ) : rows.length === 0 ? (
               <TableRow>
                 <TableCell
-                  colSpan={8}
+                  colSpan={showActions ? 8 : 7}
                   className="h-32 text-center text-muted-foreground"
                 >
                   暂无活跃告警
@@ -116,16 +131,22 @@ export function ActiveAlertsPage() {
               rows.map((row: any) => (
                 <TableRow key={row.id || row.dataId}>
                   <TableCell className="text-muted-foreground">
-                    {dayjs(row.timestamp).format("YYYY-MM-DD HH:mm:ss")}
+                    {dayjs(row.updatedAt || row.createdAt || row.timestamp).format("YYYY-MM-DD HH:mm:ss")}
                   </TableCell>
                   <TableCell>
-                    <div className="font-medium">{row.alertRule || "-"}</div>
+                    <div className="font-medium">{row.alertRule || row.name || "-"}</div>
                     <div className="text-xs text-muted-foreground">
-                      {row.measurement || "-"} / policy #{row.alertPolicyId}
+                      {isTenant
+                        ? row.note || (row.policyId ? `policy #${row.policyId}` : "连续失败告警")
+                        : `${row.measurement || "-"} / policy #${row.alertPolicyId}`}
                     </div>
                   </TableCell>
                   <TableCell>
-                    <div className="font-medium">{alertObjectName(row)}</div>
+                    <div className="font-medium">
+                      {isTenant
+                        ? taskNameMap.get(Number(row.taskId)) || alertObjectName(row)
+                        : alertObjectName(row)}
+                    </div>
                     <div className="text-xs text-muted-foreground">
                       {isIPAMAlert(row)
                         ? row.ipamSubnetName
@@ -139,7 +160,7 @@ export function ActiveAlertsPage() {
                     </div>
                   </TableCell>
                   <TableCell>
-                    {row.probeName || `探针#${row.probeId || "-"}`}
+                    {probeNameMap.get(Number(row.probeId)) || row.probeName || `探针#${row.probeId || "-"}`}
                   </TableCell>
                   <TableCell>
                     <Badge
@@ -155,33 +176,42 @@ export function ActiveAlertsPage() {
                   <TableCell className="text-right font-mono">
                     {row.eventCount || 1}
                   </TableCell>
-                  <TableCell className="text-right">
-                    <div className="flex justify-end gap-2">
-                      <Button
-                        size="sm"
-                        variant="outline"
-                        disabled={updateStatus.isPending}
-                        onClick={() =>
-                          updateStatus.mutate({ id: row.id, status: "ack" })
-                        }
-                      >
-                        确认
-                      </Button>
-                      <Button
-                        size="sm"
-                        disabled={updateStatus.isPending}
-                        onClick={() =>
-                          updateStatus.mutate({
-                            id: row.id,
-                            status: "resolved",
-                          })
-                        }
-                      >
-                        <CheckCircle2 className="mr-1 h-4 w-4" />
-                        恢复
-                      </Button>
-                    </div>
-                  </TableCell>
+                  {showActions && (
+                    <TableCell className="text-right">
+                      <div className="flex justify-end gap-2">
+                        {(!isTenant || row.status === "firing") && (
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            disabled={updateStatus.isPending}
+                            onClick={() =>
+                              updateStatus.mutate({
+                                id: row.id,
+                                status: isTenant ? "acknowledged" : "ack",
+                              })
+                            }
+                          >
+                            确认
+                          </Button>
+                        )}
+                        {!isTenant && (
+                          <Button
+                            size="sm"
+                            disabled={updateStatus.isPending}
+                            onClick={() =>
+                              updateStatus.mutate({
+                                id: row.id,
+                                status: "resolved",
+                              })
+                            }
+                          >
+                            <CheckCircle2 className="mr-1 h-4 w-4" />
+                            恢复
+                          </Button>
+                        )}
+                      </div>
+                    </TableCell>
+                  )}
                 </TableRow>
               ))
             )}

@@ -154,9 +154,9 @@ export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
   ];
 
   const tenantLabels: Record<string, string> = {
-    "/overview": "租户质量概览", "/probe-overview": "授权探针质量",
-    "/user": "租户成员", "/tenants": "我的租户与额度", "/security-policies": "目标访问权限",
-    "/api-tokens": "我的 API Token", "/retention": "日志保留策略", "/operation-logs": "租户操作日志",
+    "/user": "租户成员",
+    "/api-tokens": "API Token",
+    "/operation-logs": "操作日志",
   };
   const visibleNavGroups = isAdmin ? navGroups : navGroups.map(group => ({
     ...group,

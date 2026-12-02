@@ -3,7 +3,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { apiGet, apiPost } from "@/lib/api";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
-import { ProbeChoices, type TenantProbe } from "@/pages/tenant/ProbeChoices";
+import { ProbeChoices, type TenantProbe } from "@/components/task/ProbeChoices";
 import type { Tenant } from "./TenantManagePage";
 import type { TenantTaskOptions } from "@/lib/tenantQuota";
 

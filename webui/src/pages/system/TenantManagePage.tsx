@@ -5,7 +5,7 @@ import { TenantLegacyClaim } from "./TenantLegacyClaim";
 import { Link } from "@tanstack/react-router";
 import { apiGet, apiPost, apiPut } from "@/lib/api";
 import { taskAllocationRange, usesSharedTaskQuota, type TenantCapacity } from "@/lib/tenantQuota";
-import { ProbeChoices, type TenantProbe } from "@/pages/tenant/ProbeChoices";
+import { ProbeChoices, type TenantProbe } from "@/components/task/ProbeChoices";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";

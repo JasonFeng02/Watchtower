@@ -27,6 +27,7 @@ import {
 import { ProbeSelectModal } from "@/components/task/ProbeSelectModal";
 import { DimensionSelectModal } from "@/components/task/DimensionSelectModal";
 import { DispatchHistoryModal } from "@/components/task/DispatchHistoryModal";
+import { ProbeChoices, type TenantProbe } from "@/components/task/ProbeChoices";
 import {
   Tooltip,
   TooltipContent,
@@ -77,7 +78,10 @@ import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 
 import dayjs from "dayjs";
-import { apiGet, apiPost, apiPut, apiDelete } from "@/lib/api";
+import { apiGet, apiPost, apiPut, apiDelete, createIdempotentSubmit } from "@/lib/api";
+import { bindTaskToTenantCatalog } from "@/lib/tenantCatalog";
+import { useWorkspace } from "@/lib/workspace";
+import type { TenantTaskOptions } from "@/lib/tenantQuota";
 import { toast } from "sonner";
 import { useNavigate } from "@tanstack/react-router";
 import {
@@ -157,6 +161,7 @@ function getTaskAddress(task: any): string {
     params?.address ||
     params?.endpoint ||
     params?.name ||
+    task?.target ||
     "-"
   );
 }
@@ -169,6 +174,8 @@ export function TaskOnetimePage() {
   const { t } = useTranslation();
   const navigate = useNavigate();
   const queryClient = useQueryClient();
+  const { isTenant, canWrite, routePrefix } = useWorkspace();
+  const editable = !isTenant || canWrite;
 
   // Filters
   const [filterEnabled, setFilterEnabled] = useState<string>("all");
@@ -204,6 +211,9 @@ export function TaskOnetimePage() {
   });
   const [formParams, setFormParams] = useState<any>(defaultParams.ping);
   const [formDimensionIds, setFormDimensionIds] = useState<number[]>([]);
+  const [dispatchProbeIds, setDispatchProbeIds] = useState<number[]>([]);
+  const [submitIntent] = useState(createIdempotentSubmit);
+  const [dispatchIntent] = useState(createIdempotentSubmit);
 
   // Probe Selection State
   const [selectedProbes, setSelectedProbes] = useState<number[]>([]);
@@ -218,36 +228,54 @@ export function TaskOnetimePage() {
     isLoading,
     refetch,
   } = useQuery({
-    queryKey: ["tasks"],
-    queryFn: () => apiGet("/tasks"),
+    queryKey: ["tasks", isTenant ? "tenant" : "admin"],
+    queryFn: () => apiGet(isTenant ? "/tenant/tasks" : "/tasks"),
   });
 
   const { data: probes } = useQuery({
-    queryKey: ["probes"],
-    queryFn: () => apiGet("/prober"),
+    queryKey: ["probes", isTenant ? "tenant" : "admin"],
+    queryFn: () => apiGet(isTenant ? "/tenant/probes" : "/prober"),
   });
   const { data: dimensions = [] } = useQuery({
-    queryKey: ["dimensions"],
-    queryFn: () => apiGet("/dimensions"),
+    queryKey: ["dimensions", isTenant ? "tenant" : "admin"],
+    queryFn: () => apiGet(isTenant ? "/tenant/dimensions" : "/dimensions"),
   });
-  const { data: taskDimensions = [] } = useQuery({
+  const { data: adminTaskDimensions = [] } = useQuery({
     queryKey: ["task-dimensions"],
     queryFn: () => apiGet("/relation/task-dimension"),
+    enabled: !isTenant,
   });
+  const taskDimensions = useMemo(() => {
+    if (!isTenant) return adminTaskDimensions;
+    return (Array.isArray(dimensions) ? dimensions : []).flatMap((dim: any) =>
+      (Array.isArray(dim?.taskIds) ? dim.taskIds : []).map((taskId: any) => ({
+        dimensionId: dim.id,
+        taskId,
+      })),
+    );
+  }, [adminTaskDimensions, dimensions, isTenant]);
   const { data: securityPolicies } = useQuery({
     queryKey: ["security-policies"],
     queryFn: () => apiGet("/security/policies"),
+    enabled: !isTenant,
     staleTime: 60_000,
   });
-  const availableTaskTypes = useMemo(
-    () => taskTypeOptions(securityPolicies),
-    [securityPolicies],
-  );
+  const { data: tenantOptions } = useQuery({
+    queryKey: ["tenant", "task-options"],
+    queryFn: () => apiGet<TenantTaskOptions>("/tenant/task-options"),
+    enabled: isTenant,
+  });
+  const availableTaskTypes = useMemo(() => {
+    const all = taskTypeOptions(isTenant ? undefined : securityPolicies);
+    if (!isTenant || !tenantOptions?.taskTypes?.length) return all;
+    const allowed = new Set(tenantOptions.taskTypes.map((x) => normalizeTaskType(x)));
+    return all.filter((item) => allowed.has(normalizeTaskType(item.value)));
+  }, [isTenant, securityPolicies, tenantOptions]);
 
   const { data: liveResults } = useQuery({
     queryKey: ["onetime-results", dispatchKey],
     queryFn: () => apiGet(`/tasks/onetime/results/${dispatchKey}`),
-    enabled: !!dispatchKey,
+    enabled: !isTenant && !!dispatchKey,
     refetchInterval: (query) => {
       const data = query.state.data as any[];
       if (
@@ -371,15 +399,31 @@ export function TaskOnetimePage() {
 
   // Mutations
   const createMutation = useMutation({
-    mutationFn: (data: any) => apiPost("/tasks", data),
+    mutationFn: async (data: any) => {
+      if (!isTenant) return apiPost("/tasks", data);
+      const { dimensionIds = [], ...payload } = data;
+      const created = await submitIntent("/tenant/tasks", payload);
+      const taskId = Number(created?.id);
+      if (taskId > 0) {
+        await bindTaskToTenantCatalog("dimensions", dimensions, dimensionIds, taskId);
+      }
+      return created;
+    },
     onSuccess: () => {
-      toast.success("Task created");
+      toast.success(isTenant ? "单次任务已创建" : "Task created");
       setIsNewModalOpen(false);
       queryClient.invalidateQueries({ queryKey: ["tasks"] });
       queryClient.invalidateQueries({ queryKey: ["task-dimensions"] });
       queryClient.invalidateQueries({ queryKey: ["dimensions"] });
+      if (isTenant) queryClient.invalidateQueries({ queryKey: ["tenant", "task-options"] });
     },
-    onError: (err: any) => toast.error(`Failed: ${err.message}`),
+    onError: (err: any) => {
+      if (isTenant) {
+        queryClient.invalidateQueries({ queryKey: ["tasks"] });
+        queryClient.invalidateQueries({ queryKey: ["tenant", "task-options"] });
+      }
+      toast.error(`Failed: ${err.message}`);
+    },
   });
 
   const updateMutation = useMutation({
@@ -424,13 +468,23 @@ export function TaskOnetimePage() {
   const { data: probeTasks = [] } = useQuery({
     queryKey: ["probe-tasks"],
     queryFn: () => apiGet("/relation/prober-task"),
+    enabled: !isTenant,
   });
 
   const dispatchMutation = useMutation({
-    mutationFn: (data: any) => apiPost(`/tasks/onetime/dispatch`, data),
+    mutationFn: (data: any) =>
+      isTenant
+        ? dispatchIntent(`/tenant/tasks/${data.taskId}/dispatch`, {
+            probeIds: [...(data.probeIds || [])].sort((a: number, b: number) => a - b),
+          })
+        : apiPost(`/tasks/onetime/dispatch`, data),
     onSuccess: (resp: any) => {
-      toast.success("任务已下发");
-      setDispatchKey(resp?.dispatchKey || null);
+      toast.success(isTenant ? "已提交下发" : "任务已下发");
+      if (isTenant) {
+        queryClient.invalidateQueries({ queryKey: ["tasks"] });
+      } else {
+        setDispatchKey(resp?.dispatchKey || null);
+      }
       setDispatchConfirmTaskId(null);
     },
     onError: (err: any) => toast.error(`下发失败: ${err.message}`),
@@ -438,8 +492,9 @@ export function TaskOnetimePage() {
 
   // Handlers
   const handleOpenNew = () => {
-    setFormData({ name: "", desc: "", taskType: "ping", enabled: true });
-    setFormParams(defaultParamsForTaskType("ping"));
+    const tt = availableTaskTypes[0]?.value || "ping";
+    setFormData({ name: "", desc: "", taskType: tt, enabled: true });
+    setFormParams(defaultParamsForTaskType(tt));
     setFormDimensionIds([]);
     setStep(1);
     setValidationErrors([]);
@@ -472,9 +527,18 @@ export function TaskOnetimePage() {
     setEditTaskId(taskId);
   };
 
+  const tenantProbeList: TenantProbe[] = Array.isArray(probes) ? probes : [];
+
   const handleNextStep = () => {
     const errs: string[] = [];
     if (!formData.name) errs.push("请输入任务名称");
+    if (
+      isTenant &&
+      tenantOptions &&
+      tenantOptions.usedTasks >= tenantOptions.limits.maxTasks
+    ) {
+      errs.push("本租户任务名额已用完");
+    }
 
     const paramErrs = validateTaskParams(formData.taskType, formParams);
     errs.push(...paramErrs);
@@ -495,6 +559,20 @@ export function TaskOnetimePage() {
       return;
     }
 
+    if (isTenant) {
+      createMutation.mutate({
+        name: String(formData.name || "").trim(),
+        desc: String(formData.desc || "").trim(),
+        taskType: formData.taskType,
+        mode: "OneTime",
+        cron: "",
+        enabled: formData.enabled,
+        params: normalizeTaskParams(formData.taskType, formParams),
+        dimensionIds: formDimensionIds,
+      });
+      return;
+    }
+
     const payload = {
       ...formData,
       mode: "OneTime",
@@ -511,12 +589,34 @@ export function TaskOnetimePage() {
   // bindMutation and handleOpenProbeSelect removed - now using ProbeSelectModal shared component
 
   const handleOpenDispatchConfirm = (taskId: number) => {
+    const targetTask = rawTasks?.find((t: any) => t.id === taskId);
+    setDispatchProbeIds(Array.isArray(targetTask?.probeIds) ? targetTask.probeIds : []);
     setDispatchConfirmTaskId(taskId);
     setDispatchKey(null);
   };
 
   const handleDispatchAction = () => {
     if (!dispatchConfirmTaskId) return;
+    if (isTenant) {
+      const targetTask = rawTasks?.find((t: any) => t.id === dispatchConfirmTaskId);
+      const avail = tenantProbeList.filter(
+        (p) =>
+          normalizeTaskType(targetTask?.taskType) !== "websocket" ||
+          p.capabilities?.includes("websocket"),
+      );
+      const ids = dispatchProbeIds.filter((id) =>
+        avail.some((p) => p.id === id && p.available !== false),
+      );
+      if (!ids.length) {
+        toast.error("请选择至少一个可用探针");
+        return;
+      }
+      dispatchMutation.mutate({
+        taskId: dispatchConfirmTaskId,
+        probeIds: ids,
+      });
+      return;
+    }
     // For dispatch, we need to send the targeted probes. Let's send all probes bound to this task.
     const targetProbes =
       probes
@@ -540,6 +640,10 @@ export function TaskOnetimePage() {
       } else {
         toast.error("Logs not supported for this task type");
       }
+      return;
+    }
+    if (isTenant) {
+      navigate({ to: `${routePrefix}${targetPath}` as any });
       return;
     }
     const end = dayjs();
@@ -630,8 +734,13 @@ export function TaskOnetimePage() {
   return (
     <div className="page-shell">
       <div className="page-header">
-        <div>
+        <div className="flex items-center gap-3">
           <h2 className="page-title">{t("task.onetimeTitle")}</h2>
+          {isTenant && tenantOptions && (
+            <Badge variant="outline" className="font-normal">
+              已用任务 {tenantOptions.usedTasks} / {tenantOptions.limits.maxTasks}
+            </Badge>
+          )}
         </div>
 
         <div className="flex items-center space-x-3">
@@ -703,40 +812,49 @@ export function TaskOnetimePage() {
             />
           </div>
 
-          <TooltipProvider>
-            <Tooltip>
-              <TooltipTrigger asChild>
-                <Button
-                  size="icon"
-                  className="h-9 w-9"
-                  onClick={handleOpenNew}
-                  title={t("task.newTask")}
-                  aria-label={t("task.newTask")}
-                >
-                  <Plus className="h-4 w-4" />
-                </Button>
-              </TooltipTrigger>
-              <TooltipContent>{t("task.newTask")}</TooltipContent>
-            </Tooltip>
-          </TooltipProvider>
+          {editable && (
+            <TooltipProvider>
+              <Tooltip>
+                <TooltipTrigger asChild>
+                  <Button
+                    size="icon"
+                    className="h-9 w-9"
+                    disabled={
+                      isTenant &&
+                      (!tenantOptions ||
+                        tenantOptions.usedTasks >= tenantOptions.limits.maxTasks)
+                    }
+                    onClick={handleOpenNew}
+                    title={t("task.newTask")}
+                    aria-label={t("task.newTask")}
+                  >
+                    <Plus className="h-4 w-4" />
+                  </Button>
+                </TooltipTrigger>
+                <TooltipContent>{t("task.newTask")}</TooltipContent>
+              </Tooltip>
+            </TooltipProvider>
+          )}
 
-          <Button
-            variant="destructive"
-            size="icon"
-            className="h-9 w-9"
-            disabled={
-              selectedTasks.length === 0 || batchDeleteMutation.isPending
-            }
-            onClick={() => setBatchDeleteOpen(true)}
-            title="批量删除"
-            aria-label="批量删除"
-          >
-            {batchDeleteMutation.isPending ? (
-              <Loader2 className="h-4 w-4 animate-spin" />
-            ) : (
-              <Trash2 className="h-4 w-4" />
-            )}
-          </Button>
+          {!isTenant && (
+            <Button
+              variant="destructive"
+              size="icon"
+              className="h-9 w-9"
+              disabled={
+                selectedTasks.length === 0 || batchDeleteMutation.isPending
+              }
+              onClick={() => setBatchDeleteOpen(true)}
+              title="批量删除"
+              aria-label="批量删除"
+            >
+              {batchDeleteMutation.isPending ? (
+                <Loader2 className="h-4 w-4 animate-spin" />
+              ) : (
+                <Trash2 className="h-4 w-4" />
+              )}
+            </Button>
+          )}
         </div>
       </div>
 
@@ -746,21 +864,23 @@ export function TaskOnetimePage() {
           <Table>
             <TableHeader>
               <TableRow>
-                <TableHead className="w-[48px]">
-                  <Checkbox
-                    checked={
-                      allVisibleSelected
-                        ? true
-                        : someVisibleSelected
-                          ? "indeterminate"
-                          : false
-                    }
-                    disabled={visibleTaskIds.length === 0}
-                    onCheckedChange={(checked) =>
-                      toggleVisibleSelected(checked === true)
-                    }
-                  />
-                </TableHead>
+                {!isTenant && (
+                  <TableHead className="w-[48px]">
+                    <Checkbox
+                      checked={
+                        allVisibleSelected
+                          ? true
+                          : someVisibleSelected
+                            ? "indeterminate"
+                            : false
+                      }
+                      disabled={visibleTaskIds.length === 0}
+                      onCheckedChange={(checked) =>
+                        toggleVisibleSelected(checked === true)
+                      }
+                    />
+                  </TableHead>
+                )}
                 <TableHead className="w-[80px] text-center ">ID</TableHead>
                 <TableHead>任务名称</TableHead>
                 <TableHead className="w-[120px] ">类型</TableHead>
@@ -775,7 +895,7 @@ export function TaskOnetimePage() {
                 </TableHead>
                 <TableHead>拨测地址</TableHead>
                 <TableHead className="w-[120px] text-center ">
-                  更新时间
+                  {isTenant ? "创建时间" : "更新时间"}
                 </TableHead>
                 <TableHead className="w-[220px] pr-6 text-right ">
                   操作
@@ -785,27 +905,29 @@ export function TaskOnetimePage() {
             <TableBody>
               {isLoading ? (
                 <TableRow>
-                  <TableCell colSpan={10} className="text-center py-8">
+                  <TableCell colSpan={isTenant ? 9 : 10} className="text-center py-8">
                     <Loader2 className="h-6 w-6 animate-spin mx-auto" />
                   </TableCell>
                 </TableRow>
               ) : displayTasks.length === 0 ? (
                 <TableRow>
-                  <TableCell colSpan={10} className="text-center py-8">
+                  <TableCell colSpan={isTenant ? 9 : 10} className="text-center py-8">
                     暂无数据
                   </TableCell>
                 </TableRow>
               ) : (
                 pagedTasks.map((task: any) => (
                   <TableRow key={task.id}>
-                    <TableCell>
-                      <Checkbox
-                        checked={selectedTaskIdSet.has(Number(task.id))}
-                        onCheckedChange={(checked) =>
-                          toggleTaskSelected(Number(task.id), checked === true)
-                        }
-                      />
-                    </TableCell>
+                    {!isTenant && (
+                      <TableCell>
+                        <Checkbox
+                          checked={selectedTaskIdSet.has(Number(task.id))}
+                          onCheckedChange={(checked) =>
+                            toggleTaskSelected(Number(task.id), checked === true)
+                          }
+                        />
+                      </TableCell>
+                    )}
                     <TableCell className="text-center">
                       <Badge
                         variant="secondary"
@@ -832,43 +954,89 @@ export function TaskOnetimePage() {
                     </TableCell>
                     <TableCell>{getTypeBadge(task.taskType)}</TableCell>
                     <TableCell className="text-center">
-                      <Button
-                        variant="ghost"
-                        size="sm"
-                        className="h-7 gap-1 rounded-md bg-muted px-2 text-xs hover:bg-muted/80"
-                        onClick={() => setProbeModalTaskId(task.id)}
-                      >
-                        <HardDrive className="h-3.5 w-3.5" />
-                        {probes?.filter((p: any) =>
-                          p.taskIds?.includes(task.id),
-                        ).length || 0}
-                      </Button>
+                      {!editable ? (
+                        <Badge
+                          variant="outline"
+                          className="h-7 gap-1 rounded-md bg-muted px-2 text-xs font-normal"
+                        >
+                          <HardDrive className="h-3.5 w-3.5" />
+                          {isTenant
+                            ? Array.isArray(task.probeIds)
+                              ? task.probeIds.length
+                              : 0
+                            : probes?.filter((p: any) =>
+                                p.taskIds?.includes(task.id),
+                              ).length || 0}
+                        </Badge>
+                      ) : (
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          className="h-7 gap-1 rounded-md bg-muted px-2 text-xs hover:bg-muted/80"
+                          onClick={() => setProbeModalTaskId(task.id)}
+                        >
+                          <HardDrive className="h-3.5 w-3.5" />
+                          {isTenant
+                            ? Array.isArray(task.probeIds)
+                              ? task.probeIds.length
+                              : 0
+                            : probes?.filter((p: any) =>
+                                p.taskIds?.includes(task.id),
+                              ).length || 0}
+                        </Button>
+                      )}
                     </TableCell>
                     <TableCell className="text-center">
-                      <Button
-                        variant="ghost"
-                        size="sm"
-                        className="h-7 gap-1 rounded-md bg-muted px-2 text-xs hover:bg-muted/80"
-                        onClick={() => setDimensionModalTaskId(task.id)}
-                      >
-                        <Network className="h-3.5 w-3.5" />
-                        {
-                          (Array.isArray(taskDimensions)
-                            ? taskDimensions
-                            : []
-                          ).filter((td: any) => td.taskId === task.id).length
-                        }
-                      </Button>
+                      {!editable ? (
+                        <Badge
+                          variant="outline"
+                          className="h-7 gap-1 rounded-md bg-muted px-2 text-xs font-normal"
+                        >
+                          <Network className="h-3.5 w-3.5" />
+                          {
+                            (Array.isArray(taskDimensions)
+                              ? taskDimensions
+                              : []
+                            ).filter((td: any) => td.taskId === task.id).length
+                          }
+                        </Badge>
+                      ) : (
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          className="h-7 gap-1 rounded-md bg-muted px-2 text-xs hover:bg-muted/80"
+                          onClick={() => setDimensionModalTaskId(task.id)}
+                        >
+                          <Network className="h-3.5 w-3.5" />
+                          {
+                            (Array.isArray(taskDimensions)
+                              ? taskDimensions
+                              : []
+                            ).filter((td: any) => td.taskId === task.id).length
+                          }
+                        </Button>
+                      )}
                     </TableCell>
                     <TableCell className="text-center">
-                      <Button
-                        variant="ghost"
-                        size="sm"
-                        className="h-8 w-8 p-0"
-                        onClick={() => handleOpenDispatchConfirm(task.id)}
-                      >
-                        <Zap className="h-4 w-4 fill-current" />
-                      </Button>
+                      {editable ? (
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          className="h-8 w-8 p-0"
+                          disabled={
+                            isTenant &&
+                            (!task.enabled ||
+                              task.status === "quota_exceeded" ||
+                              !tenantProbeList.length ||
+                              !tenantOptions)
+                          }
+                          onClick={() => handleOpenDispatchConfirm(task.id)}
+                        >
+                          <Zap className="h-4 w-4 fill-current" />
+                        </Button>
+                      ) : (
+                        "-"
+                      )}
                     </TableCell>
                     <TableCell
                       className="max-w-[180px] truncate text-sm"
@@ -877,13 +1045,34 @@ export function TaskOnetimePage() {
                       {getTaskAddress(task)}
                     </TableCell>
                     <TableCell className="text-center text-xs">
-                      {task.updatedAt
-                        ? dayjs(task.updatedAt).format("MM-DD HH:mm")
+                      {task.updatedAt || task.createdAt
+                        ? dayjs(task.updatedAt || task.createdAt).format("MM-DD HH:mm")
                         : "-"}
                     </TableCell>
                     <TableCell className="text-right pr-6">
                       <div className="flex justify-end items-center gap-1.5">
                         <TooltipProvider>
+                          {isTenant && (
+                            <Tooltip>
+                              <TooltipTrigger asChild>
+                                <Button
+                                  variant="ghost"
+                                  size="icon"
+                                  className="h-8 w-8 hover:bg-muted hover:text-foreground"
+                                  onClick={() =>
+                                    navigate({
+                                      to: `${routePrefix}/task-detail` as any,
+                                      search: { id: task.id } as any,
+                                    })
+                                  }
+                                >
+                                  <Eye className="w-4 h-4" />
+                                </Button>
+                              </TooltipTrigger>
+                              <TooltipContent>运行详情</TooltipContent>
+                            </Tooltip>
+                          )}
+
                           <Tooltip>
                             <TooltipTrigger asChild>
                               <Button
@@ -894,10 +1083,10 @@ export function TaskOnetimePage() {
                                   handleNavigateToLogs(task.taskType, task.id)
                                 }
                               >
-                                <Eye className="w-4 h-4" />
+                                {isTenant ? <FileText className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
                               </Button>
                             </TooltipTrigger>
-                            <TooltipContent>查看详情</TooltipContent>
+                            <TooltipContent>{isTenant ? "执行日志" : "查看详情"}</TooltipContent>
                           </Tooltip>
 
                           <Tooltip>
@@ -914,43 +1103,47 @@ export function TaskOnetimePage() {
                             <TooltipContent>下发记录</TooltipContent>
                           </Tooltip>
 
-                          <Tooltip>
-                            <TooltipTrigger asChild>
-                              <Button
-                                variant="ghost"
-                                size="icon"
-                                className="h-8 w-8 hover:bg-primary/10 hover:text-primary"
-                                onClick={() => handleOpenEdit(task.id)}
-                              >
-                                <Pencil className="w-4 h-4" />
-                              </Button>
-                            </TooltipTrigger>
-                            <TooltipContent>编辑任务</TooltipContent>
-                          </Tooltip>
+                          {!isTenant && (
+                            <>
+                              <Tooltip>
+                                <TooltipTrigger asChild>
+                                  <Button
+                                    variant="ghost"
+                                    size="icon"
+                                    className="h-8 w-8 hover:bg-primary/10 hover:text-primary"
+                                    onClick={() => handleOpenEdit(task.id)}
+                                  >
+                                    <Pencil className="w-4 h-4" />
+                                  </Button>
+                                </TooltipTrigger>
+                                <TooltipContent>编辑任务</TooltipContent>
+                              </Tooltip>
 
-                          <div className="mx-1 h-4 w-px bg-border" />
+                              <div className="mx-1 h-4 w-px bg-border" />
 
-                          <Switch
-                            checked={task.enabled}
-                            className="scale-75 data-[state=checked]:bg-primary"
-                            onCheckedChange={(val) => {
-                              updateMutation.mutate({ ...task, enabled: val });
-                            }}
-                          />
+                              <Switch
+                                checked={task.enabled}
+                                className="scale-75 data-[state=checked]:bg-primary"
+                                onCheckedChange={(val) => {
+                                  updateMutation.mutate({ ...task, enabled: val });
+                                }}
+                              />
 
-                          <Tooltip>
-                            <TooltipTrigger asChild>
-                              <Button
-                                variant="ghost"
-                                size="icon"
-                                className="h-8 w-8 hover:bg-destructive/10 hover:text-destructive"
-                                onClick={() => setDeleteTaskTarget(task)}
-                              >
-                                <Trash2 className="w-4 h-4" />
-                              </Button>
-                            </TooltipTrigger>
-                            <TooltipContent>删除</TooltipContent>
-                          </Tooltip>
+                              <Tooltip>
+                                <TooltipTrigger asChild>
+                                  <Button
+                                    variant="ghost"
+                                    size="icon"
+                                    className="h-8 w-8 hover:bg-destructive/10 hover:text-destructive"
+                                    onClick={() => setDeleteTaskTarget(task)}
+                                  >
+                                    <Trash2 className="w-4 h-4" />
+                                  </Button>
+                                </TooltipTrigger>
+                                <TooltipContent>删除</TooltipContent>
+                              </Tooltip>
+                            </>
+                          )}
                         </TooltipProvider>
                       </div>
                     </TableCell>
@@ -1191,7 +1384,35 @@ export function TaskOnetimePage() {
           </DialogHeader>
 
           <div className="py-4">
-            {!dispatchKey ? (
+            {isTenant && dispatchConfirmTaskId !== null ? (
+              (() => {
+                const targetTask = rawTasks?.find((t: any) => t.id === dispatchConfirmTaskId);
+                const avail = tenantProbeList.filter(
+                  (p) =>
+                    normalizeTaskType(targetTask?.taskType) !== "websocket" ||
+                    p.capabilities?.includes("websocket"),
+                );
+                const ids = dispatchProbeIds.filter((id) =>
+                  avail.some((p) => p.id === id && p.available !== false),
+                );
+                const limit = tenantOptions?.limits.maxBoundProbesPerTask;
+                return (
+                  <div className="space-y-4">
+                    <ProbeChoices
+                      probes={avail}
+                      selected={ids}
+                      limit={limit}
+                      onChange={setDispatchProbeIds}
+                    />
+                    {limit !== undefined && ids.length > limit && (
+                      <p className="text-sm text-destructive">
+                        请将本次下发的探针减少至 {limit} 个以内。
+                      </p>
+                    )}
+                  </div>
+                );
+              })()
+            ) : !dispatchKey ? (
               <div className="text-center py-8 space-y-4">
                 <Zap className="h-12 w-12 mx-auto text-primary fill-current" />
                 <p>确认要立即对已关联的探针下发拨测任务吗？</p>
@@ -1279,7 +1500,14 @@ export function TaskOnetimePage() {
             {!dispatchKey && (
               <Button
                 onClick={handleDispatchAction}
-                disabled={dispatchMutation.isPending}
+                disabled={
+                  dispatchMutation.isPending ||
+                  (isTenant &&
+                    (dispatchProbeIds.length === 0 ||
+                      (tenantOptions !== undefined &&
+                        dispatchProbeIds.length >
+                          tenantOptions.limits.maxBoundProbesPerTask)))
+                }
               >
                 确认下发
               </Button>

@@ -361,11 +361,38 @@ const retentionRoute = createRoute({
 });
 
 const publicStatusRoute = createRoute({ getParentRoute: () => rootRoute, path: "/status/$slug", component: StatusPage });
-const TenantFeaturePage = lazyRouteComponent(() => import("@/pages/tenant/TenantFeaturePage"), "TenantFeaturePage");
-const tenantFeatureRoute = createRoute({ getParentRoute: () => layoutRoute, path: "/tenant/$feature", component: TenantFeaturePage });
-const tenantLogsRoute = createRoute({ getParentRoute: () => layoutRoute, path: "/tenant/logs/$measurement", component: TenantFeaturePage });
-const tenantHomeRoute = createRoute({ getParentRoute: () => layoutRoute, path: "/tenant/overview", component: TenantFeaturePage });
-const tenantTasksRoute = createRoute({ getParentRoute: () => layoutRoute, path: "/tenant/tasks", component: TenantTaskPage });
+const tenantOverviewRoute = createRoute({ getParentRoute: () => layoutRoute, path: "/tenant/overview", component: OverviewPage });
+const tenantTaskOverviewRoute = createRoute({ getParentRoute: () => layoutRoute, path: "/tenant/task-overview", component: TaskOverviewPage });
+const tenantProbeOverviewRoute = createRoute({ getParentRoute: () => layoutRoute, path: "/tenant/probe-overview", component: ProbeOverviewPage });
+const tenantTaskDetailRoute = createRoute({ getParentRoute: () => layoutRoute, path: "/tenant/task-detail", component: TaskDetailPage });
+const tenantDimensionRoute = createRoute({ getParentRoute: () => layoutRoute, path: "/tenant/dimension", component: DimensionPage });
+const tenantTaskScheduledRoute = createRoute({ getParentRoute: () => layoutRoute, path: "/tenant/task-scheduled", component: TaskScheduledPage });
+const tenantTaskOnetimeRoute = createRoute({ getParentRoute: () => layoutRoute, path: "/tenant/task-onetime", component: TaskOnetimePage });
+const tenantStatusManageRoute = createRoute({ getParentRoute: () => layoutRoute, path: "/tenant/status-pages", component: StatusPagesManagePage });
+const tenantPingLogsRoute = createRoute({ getParentRoute: () => layoutRoute, path: "/tenant/logs/ping", component: PingLogsPage });
+const tenantHttpLogsRoute = createRoute({ getParentRoute: () => layoutRoute, path: "/tenant/logs/http", component: HttpLogsPage });
+const tenantWebsocketLogsRoute = createRoute({ getParentRoute: () => layoutRoute, path: "/tenant/logs/websocket", component: WebSocketLogsPage });
+const tenantDnsLogsRoute = createRoute({ getParentRoute: () => layoutRoute, path: "/tenant/logs/dns", component: DnsLogsPage });
+const tenantSqlLogsRoute = createRoute({ getParentRoute: () => layoutRoute, path: "/tenant/logs/sql", component: SqlLogsPage });
+const tenantMtrLogsRoute = createRoute({ getParentRoute: () => layoutRoute, path: "/tenant/logs/mtr", component: MtrLogsPage });
+const tenantFileDownloadLogsRoute = createRoute({ getParentRoute: () => layoutRoute, path: "/tenant/logs/filedownload", component: FileDownloadLogsPage });
+const tenantWebSpeedTestLogsRoute = createRoute({ getParentRoute: () => layoutRoute, path: "/tenant/logs/webspeedtest", component: WebSpeedTestLogsPage });
+const tenantCertLogsRoute = createRoute({ getParentRoute: () => layoutRoute, path: "/tenant/logs/cert", component: CertLogsPage });
+const tenantActiveAlertsRoute = createRoute({ getParentRoute: () => layoutRoute, path: "/tenant/alert-active", component: ActiveAlertsPage });
+const tenantAlertRecordsRoute = createRoute({ getParentRoute: () => layoutRoute, path: "/tenant/alert-records", component: AlertRecordsPage });
+const tenantAlertPolicyRoute = createRoute({ getParentRoute: () => layoutRoute, path: "/tenant/alert-policy", component: AlertPolicyPage });
+const tenantAlertMethodRoute = createRoute({ getParentRoute: () => layoutRoute, path: "/tenant/alert-method", component: AlertMethodPage });
+const tenantAlertActionRoute = createRoute({ getParentRoute: () => layoutRoute, path: "/tenant/alert-action", component: AlertActionPage });
+const tenantUserRoute = createRoute({ getParentRoute: () => layoutRoute, path: "/tenant/user", component: UserPage });
+const tenantApiTokenRoute = createRoute({ getParentRoute: () => layoutRoute, path: "/tenant/api-tokens", component: APITokenPage });
+const tenantOperationLogRoute = createRoute({ getParentRoute: () => layoutRoute, path: "/tenant/operation-logs", component: OperationLogPage });
+const tenantTasksRoute = createRoute({
+  getParentRoute: () => layoutRoute,
+  path: "/tenant/tasks",
+  beforeLoad: () => {
+    throw redirect({ to: "/tenant/task-scheduled" });
+  },
+});
 const tenantManageRoute = createRoute({ getParentRoute: () => layoutRoute, path: "/tenants", component: TenantManagePage });
 const adminTenantTasksRoute = createRoute({ getParentRoute: () => layoutRoute, path: "/tenants/$tenantId/tasks", component: TenantTaskPage });
 const accountRoute = createRoute({ getParentRoute: () => layoutRoute, path: "/account", component: UserPage });
@@ -376,9 +403,31 @@ const routeTree = rootRoute.addChildren([
   indexRoute,
   publicStatusRoute,
   layoutRoute.addChildren([
-    tenantHomeRoute,
-    tenantLogsRoute,
-    tenantFeatureRoute,
+    tenantOverviewRoute,
+    tenantTaskOverviewRoute,
+    tenantProbeOverviewRoute,
+    tenantTaskDetailRoute,
+    tenantDimensionRoute,
+    tenantTaskScheduledRoute,
+    tenantTaskOnetimeRoute,
+    tenantStatusManageRoute,
+    tenantPingLogsRoute,
+    tenantHttpLogsRoute,
+    tenantWebsocketLogsRoute,
+    tenantDnsLogsRoute,
+    tenantSqlLogsRoute,
+    tenantMtrLogsRoute,
+    tenantFileDownloadLogsRoute,
+    tenantWebSpeedTestLogsRoute,
+    tenantCertLogsRoute,
+    tenantActiveAlertsRoute,
+    tenantAlertRecordsRoute,
+    tenantAlertPolicyRoute,
+    tenantAlertMethodRoute,
+    tenantAlertActionRoute,
+    tenantUserRoute,
+    tenantApiTokenRoute,
+    tenantOperationLogRoute,
     tenantTasksRoute,
     tenantManageRoute,
     adminTenantTasksRoute,

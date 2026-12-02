@@ -49,6 +49,7 @@ import {
   ChevronDown,
 } from "lucide-react";
 import { apiGet } from "@/lib/api";
+import { useWorkspace } from "@/lib/workspace";
 import { normalizeTaskType } from "@/lib/taskType";
 import { formatByteRate } from "@/lib/rate";
 import { PerformanceECharts } from "@/components/common/PerformanceECharts";
@@ -603,7 +604,7 @@ function getTaskTarget(task: any, row: any, fallbackTaskType?: string) {
   }
 
   return (
-    pickDefined(params?.url, row?.url, row?.targetIp, row?.target_ip) || "-"
+    pickDefined(params?.url, row?.url, row?.targetIp, row?.target_ip, task?.target) || "-"
   );
 }
 
@@ -642,18 +643,21 @@ export function LogsPage({
   const { t } = useTranslation();
   const search = useSearch({ strict: false }) as any;
   const qc = useQueryClient();
+  const { isTenant } = useWorkspace();
+  const measurement = normalizeTaskType((Array.isArray(taskTypes) && taskTypes[0]) || "");
 
   const { data: tasksData = [] } = useQuery({
-    queryKey: ["tasks"],
-    queryFn: () => apiGet("/tasks"),
+    queryKey: ["tasks", isTenant ? "tenant" : "admin"],
+    queryFn: () => apiGet(isTenant ? "/tenant/tasks" : "/tasks"),
   });
   const { data: probesData = [] } = useQuery({
-    queryKey: ["probes"],
-    queryFn: () => apiGet("/prober"),
+    queryKey: ["probes", isTenant ? "tenant" : "admin"],
+    queryFn: () => apiGet(isTenant ? "/tenant/probes" : "/prober"),
   });
   const { data: probeTasksData = [] } = useQuery({
     queryKey: ["probe-tasks"],
     queryFn: () => apiGet("/relation/prober-task"),
+    enabled: !isTenant,
   });
 
   const [filterTask, setFilterTask] = useState<string>("all");
@@ -731,7 +735,7 @@ export function LogsPage({
   };
 
   const fetchParams = useMemo(() => {
-    const params: Record<string, string | number> = { ...search };
+    const params: Record<string, string | number> = isTenant ? {} : { ...search };
     if (appliedFilters.taskId !== "all") params.taskId = appliedFilters.taskId;
     if (appliedFilters.probeId !== "all")
       params.probeId = appliedFilters.probeId;
@@ -772,7 +776,10 @@ export function LogsPage({
       }
     }
     return params;
-  }, [search, appliedFilters, page, numericPageSize, customFilters]);
+  }, [search, appliedFilters, page, numericPageSize, customFilters, isTenant]);
+
+  const effectiveEndpoint =
+    isTenant && measurement ? `/tenant/observability/logs/${measurement}` : endpoint;
 
   const {
     data: logsData,
@@ -780,8 +787,8 @@ export function LogsPage({
     isError,
     error,
   } = useQuery({
-    queryKey: ["logs", endpoint, fetchParams],
-    queryFn: () => apiGet(endpoint, fetchParams),
+    queryKey: ["logs", isTenant ? "tenant" : "admin", effectiveEndpoint, fetchParams],
+    queryFn: () => apiGet(effectiveEndpoint, fetchParams),
   });
   const logs = useMemo(
     () => normalizeList((logsData as any)?.items ?? logsData),

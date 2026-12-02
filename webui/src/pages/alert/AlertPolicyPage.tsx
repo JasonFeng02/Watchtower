@@ -13,6 +13,7 @@ import {
 import { toast } from "sonner";
 
 import { apiDelete, apiGet, apiPost, apiPut } from "@/lib/api";
+import { useWorkspace } from "@/lib/workspace";
 import { AlertNoisePage } from "@/pages/alert/AlertNoisePage";
 import { TablePagination } from "@/components/common/TablePagination";
 import { useTablePagination } from "@/hooks/use-table-pagination";
@@ -608,6 +609,8 @@ function policyTypeLabel(type?: string): string {
 export function AlertPolicyPage() {
   const { t } = useTranslation();
   const qc = useQueryClient();
+  const { isTenant, canWrite } = useWorkspace();
+  const editable = !isTenant || canWrite;
 
   const [searchQuery, setSearchQuery] = useState("");
   const [typeFilter, setTypeFilter] = useState("all");
@@ -616,40 +619,50 @@ export function AlertPolicyPage() {
   const [editingItem, setEditingItem] = useState<any>(null);
   const [deleteTarget, setDeleteTarget] = useState<any>(null);
   const [form, setForm] = useState<PolicyFormState>(DEFAULT_POLICY_FORM);
-  const [togglingPolicyID, setTogglingPolicyID] = useState<number | null>(null);
+  const [tenantForm, setTenantForm] = useState({
+    name: "",
+    taskId: "",
+    failures: "1",
+    enabled: true,
+  });
+  const [togglingPolicyID, setTogglingPolicyID] = useState<number | string | null>(null);
 
   const {
     data: policies = [],
     isLoading,
     refetch,
   } = useQuery({
-    queryKey: ["alertPolicies"],
-    queryFn: () => apiGet("/alert-policies"),
+    queryKey: ["alertPolicies", isTenant ? "tenant" : "admin"],
+    queryFn: () => apiGet(isTenant ? "/tenant/ops/policies" : "/alert-policies"),
   });
 
   const { data: actions = [] } = useQuery({
-    queryKey: ["actions"],
-    queryFn: () => apiGet("/actions"),
+    queryKey: ["actions", isTenant ? "tenant" : "admin"],
+    queryFn: () => apiGet(isTenant ? "/tenant/ops/actions" : "/actions"),
   });
   const { data: tasks = [] } = useQuery({
-    queryKey: ["tasks"],
-    queryFn: () => apiGet("/tasks"),
+    queryKey: ["tasks", isTenant ? "tenant" : "admin"],
+    queryFn: () => apiGet(isTenant ? "/tenant/tasks" : "/tasks"),
   });
   const { data: dimensions = [] } = useQuery({
     queryKey: ["dimensions"],
     queryFn: () => apiGet("/dimensions"),
+    enabled: !isTenant,
   });
   const { data: runbooks = [] } = useQuery({
     queryKey: ["runbooks"],
     queryFn: () => apiGet("/runbooks"),
+    enabled: !isTenant,
   });
   const { data: maintenanceWindows = [] } = useQuery({
     queryKey: ["maintenance-windows"],
     queryFn: () => apiGet("/alert-policies/maintenance-windows"),
+    enabled: !isTenant,
   });
   const { data: securityPolicies } = useQuery({
     queryKey: ["security-policies"],
     queryFn: () => apiGet("/security/policies"),
+    enabled: !isTenant,
     staleTime: 60_000,
   });
 
@@ -780,7 +793,8 @@ export function AlertPolicyPage() {
   }, [fieldSelectOptions, form.conditions, form.taskType]);
 
   const createPolicyMut = useMutation({
-    mutationFn: (payload: any) => apiPost("/alert-policies", payload),
+    mutationFn: (payload: any) =>
+      apiPost(isTenant ? "/tenant/ops/policies" : "/alert-policies", payload),
     onSuccess: () => {
       toast.success("策略创建成功");
       setDialogOpen(false);
@@ -790,8 +804,8 @@ export function AlertPolicyPage() {
   });
 
   const updatePolicyMut = useMutation({
-    mutationFn: ({ id, payload }: { id: number; payload: any }) =>
-      apiPut(`/alert-policies/${id}`, payload),
+    mutationFn: ({ id, payload }: { id: number | string; payload: any }) =>
+      apiPut(isTenant ? `/tenant/ops/policies/${id}` : `/alert-policies/${id}`, payload),
     onSuccess: () => {
       toast.success("策略更新成功");
       setDialogOpen(false);
@@ -801,8 +815,15 @@ export function AlertPolicyPage() {
   });
 
   const togglePolicyMut = useMutation({
-    mutationFn: ({ id, enabled }: { id: number; enabled: boolean }) =>
-      apiPut(`/alert-policies/${id}`, { enabled }),
+    mutationFn: ({ id, enabled, item }: { id: number | string; enabled: boolean; item?: any }) =>
+      isTenant
+        ? apiPut(`/tenant/ops/policies/${id}`, {
+            name: item?.name || "",
+            enabled,
+            failures: item?.failures || 1,
+            taskId: Number(item?.taskId || 0),
+          })
+        : apiPut(`/alert-policies/${id}`, { enabled }),
     onMutate: ({ id }) => setTogglingPolicyID(id),
     onSuccess: (_res, vars) => {
       toast.success(vars.enabled ? "策略已启用" : "策略已禁用");
@@ -850,6 +871,11 @@ export function AlertPolicyPage() {
 
   const openNew = () => {
     setEditingItem(null);
+    if (isTenant) {
+      setTenantForm({ name: "", taskId: "", failures: "1", enabled: true });
+      setDialogOpen(true);
+      return;
+    }
     setForm({
       ...DEFAULT_POLICY_FORM,
       taskIds: [],
@@ -863,6 +889,16 @@ export function AlertPolicyPage() {
 
   const openEdit = (item: any) => {
     setEditingItem(item);
+    if (isTenant) {
+      setTenantForm({
+        name: item.name || "",
+        taskId: String(item.taskId || ""),
+        failures: String(item.failures || 1),
+        enabled: item.enabled !== false,
+      });
+      setDialogOpen(true);
+      return;
+    }
     const parsed = parsePolicyFormFromItem(item);
     setForm({
       name: item.name || "",
@@ -1021,6 +1057,34 @@ export function AlertPolicyPage() {
     }
   };
 
+  const submitTenantPolicy = () => {
+    if (!tenantForm.name.trim()) {
+      toast.error("策略名称不能为空");
+      return;
+    }
+    const taskId = Number(tenantForm.taskId);
+    if (!Number.isInteger(taskId) || taskId <= 0) {
+      toast.error("请选择关联任务");
+      return;
+    }
+    const failures = Number(tenantForm.failures);
+    if (!Number.isInteger(failures) || failures < 1 || failures > 100) {
+      toast.error("连续失败次数需为 1 至 100 的整数");
+      return;
+    }
+    const payload = {
+      name: tenantForm.name.trim(),
+      enabled: tenantForm.enabled,
+      failures,
+      taskId,
+    };
+    if (editingItem?.id) {
+      updatePolicyMut.mutate({ id: editingItem.id, payload });
+    } else {
+      createPolicyMut.mutate(payload);
+    }
+  };
+
   const saving = createPolicyMut.isPending || updatePolicyMut.isPending;
 
   return (
@@ -1030,12 +1094,14 @@ export function AlertPolicyPage() {
           <div>
             <h2 className="page-title">{t("alert.policy")}</h2>
           </div>
-          <div className="page-toolbar">
-            <TabsList>
-              <TabsTrigger value="policies">触发策略</TabsTrigger>
-              <TabsTrigger value="noise">降噪规则</TabsTrigger>
-            </TabsList>
-          </div>
+          {!isTenant && (
+            <div className="page-toolbar">
+              <TabsList>
+                <TabsTrigger value="policies">触发策略</TabsTrigger>
+                <TabsTrigger value="noise">降噪规则</TabsTrigger>
+              </TabsList>
+            </div>
+          )}
         </div>
 
         <TabsContent value="policies" className="mt-0 flex min-h-0 flex-1 flex-col gap-4">
@@ -1050,32 +1116,36 @@ export function AlertPolicyPage() {
                 onChange={(e) => setSearchQuery(e.target.value)}
               />
             </div>
-            <Select value={typeFilter} onValueChange={setTypeFilter}>
-              <SelectTrigger className="w-40">
-                <SelectValue placeholder="筛选类型" />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="all">全部类型</SelectItem>
-                {POLICY_TYPE_OPTIONS.map((item) => (
-                  <SelectItem key={item.value} value={item.value}>
-                    {item.label}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-            <Select value={dimensionFilter} onValueChange={setDimensionFilter}>
-              <SelectTrigger className="w-40">
-                <SelectValue placeholder="筛选维度" />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="all">全部维度</SelectItem>
-                {(Array.isArray(dimensions) ? dimensions : []).map((dim: any) => (
-                  <SelectItem key={dim.id} value={String(dim.id)}>
-                    {dim.name}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
+            {!isTenant && (
+              <>
+                <Select value={typeFilter} onValueChange={setTypeFilter}>
+                  <SelectTrigger className="w-40">
+                    <SelectValue placeholder="筛选类型" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="all">全部类型</SelectItem>
+                    {POLICY_TYPE_OPTIONS.map((item) => (
+                      <SelectItem key={item.value} value={item.value}>
+                        {item.label}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+                <Select value={dimensionFilter} onValueChange={setDimensionFilter}>
+                  <SelectTrigger className="w-40">
+                    <SelectValue placeholder="筛选维度" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="all">全部维度</SelectItem>
+                    {(Array.isArray(dimensions) ? dimensions : []).map((dim: any) => (
+                      <SelectItem key={dim.id} value={String(dim.id)}>
+                        {dim.name}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </>
+            )}
             <Tooltip>
               <TooltipTrigger asChild>
                 <Button variant="outline" size="icon" onClick={() => refetch()}>
@@ -1084,37 +1154,55 @@ export function AlertPolicyPage() {
               </TooltipTrigger>
               <TooltipContent>刷新</TooltipContent>
             </Tooltip>
-            <Button onClick={openNew}>
-              <Plus className="mr-2 h-4 w-4" />
-              新建策略
-            </Button>
+            {editable && (
+              <Button onClick={openNew}>
+                <Plus className="mr-2 h-4 w-4" />
+                新建策略
+              </Button>
+            )}
           </div>
 
           <div className="flex-1">
             <Card className="overflow-hidden">
               <div className="overflow-x-auto">
-                <Table className="min-w-[1120px]">
+                <Table className={isTenant ? "" : "min-w-[1120px]"}>
               <TableHeader>
-                <TableRow>
-                  <TableHead className="w-[80px]">ID</TableHead>
-                  <TableHead>{t("common.name")}</TableHead>
-                  <TableHead>类型</TableHead>
-                  <TableHead>任务范围</TableHead>
-                  <TableHead>规则</TableHead>
-                  <TableHead>事件联动</TableHead>
-                  <TableHead>绑定渠道</TableHead>
-                  <TableHead>绑定动作</TableHead>
-                  <TableHead>{t("common.status")}</TableHead>
-                  <TableHead className="text-right w-[120px]">
-                    {t("common.actions")}
-                  </TableHead>
-                </TableRow>
+                {isTenant ? (
+                  <TableRow>
+                    <TableHead className="w-[100px]">ID</TableHead>
+                    <TableHead>{t("common.name")}</TableHead>
+                    <TableHead>关联任务</TableHead>
+                    <TableHead>触发规则</TableHead>
+                    <TableHead>绑定动作</TableHead>
+                    <TableHead>{t("common.status")}</TableHead>
+                    {editable && (
+                      <TableHead className="text-right w-[120px]">
+                        {t("common.actions")}
+                      </TableHead>
+                    )}
+                  </TableRow>
+                ) : (
+                  <TableRow>
+                    <TableHead className="w-[80px]">ID</TableHead>
+                    <TableHead>{t("common.name")}</TableHead>
+                    <TableHead>类型</TableHead>
+                    <TableHead>任务范围</TableHead>
+                    <TableHead>规则</TableHead>
+                    <TableHead>事件联动</TableHead>
+                    <TableHead>绑定渠道</TableHead>
+                    <TableHead>绑定动作</TableHead>
+                    <TableHead>{t("common.status")}</TableHead>
+                    <TableHead className="text-right w-[120px]">
+                      {t("common.actions")}
+                    </TableHead>
+                  </TableRow>
+                )}
               </TableHeader>
               <TableBody>
                 {isLoading ? (
                   <TableRow>
                     <TableCell
-                      colSpan={10}
+                      colSpan={isTenant ? (editable ? 7 : 6) : 10}
                       className="h-32 text-center text-muted-foreground"
                     >
                       <Loader2 className="mx-auto h-5 w-5 animate-spin" />
@@ -1123,117 +1211,178 @@ export function AlertPolicyPage() {
                 ) : filteredPolicies.length === 0 ? (
                   <TableRow>
                     <TableCell
-                      colSpan={10}
+                      colSpan={isTenant ? (editable ? 7 : 6) : 10}
                       className="h-32 text-center text-muted-foreground"
                     >
                       {t("common.noData")}
                     </TableCell>
                   </TableRow>
                 ) : (
-                  pagedPolicies.map((p: any) => (
-                    <TableRow key={p.id}>
-                      <TableCell className="font-mono text-muted-foreground">
-                        {p.id}
-                      </TableCell>
-                      <TableCell>
-                        <div className="flex items-center gap-2">
-                          <ShieldAlert className="h-4 w-4 text-muted-foreground" />
-                          <div>
-                            <div className="font-medium">{p.name}</div>
-                            <div className="text-xs text-muted-foreground">
-                              {p.desc || "-"}
+                  pagedPolicies.map((p: any) =>
+                    isTenant ? (
+                      <TableRow key={p.id}>
+                        <TableCell className="font-mono text-xs text-muted-foreground">
+                          {p.id}
+                        </TableCell>
+                        <TableCell>
+                          <div className="flex items-center gap-2">
+                            <ShieldAlert className="h-4 w-4 text-muted-foreground" />
+                            <span className="font-medium">{p.name}</span>
+                          </div>
+                        </TableCell>
+                        <TableCell>
+                          {taskNameMap[Number(p.taskId)] || (p.taskId ? `任务#${p.taskId}` : "-")}
+                        </TableCell>
+                        <TableCell className="text-xs text-muted-foreground">
+                          同一探针连续失败 {p.failures || 1} 次触发（首次成功自动恢复）
+                        </TableCell>
+                        <TableCell>
+                          {(Array.isArray(actions) ? actions : []).filter(
+                            (a: any) => a.policyId === p.id,
+                          ).length}
+                        </TableCell>
+                        <TableCell>
+                          {p.enabled !== false ? (
+                            <Badge variant="secondary">启用</Badge>
+                          ) : (
+                            <Badge variant="secondary">停用</Badge>
+                          )}
+                        </TableCell>
+                        {editable && (
+                          <TableCell>
+                            <div className="flex justify-end items-center gap-1.5">
+                              <Switch
+                                size="sm"
+                                checked={p.enabled !== false}
+                                disabled={
+                                  togglePolicyMut.isPending &&
+                                  togglingPolicyID === p.id
+                                }
+                                onCheckedChange={(checked) =>
+                                  togglePolicyMut.mutate({
+                                    id: p.id,
+                                    enabled: !!checked,
+                                    item: p,
+                                  })
+                                }
+                              />
+                              <Button
+                                variant="ghost"
+                                size="icon"
+                                className="text-muted-foreground hover:text-foreground"
+                                onClick={() => openEdit(p)}
+                              >
+                                <Pencil className="h-4 w-4" />
+                              </Button>
+                            </div>
+                          </TableCell>
+                        )}
+                      </TableRow>
+                    ) : (
+                      <TableRow key={p.id}>
+                        <TableCell className="font-mono text-muted-foreground">
+                          {p.id}
+                        </TableCell>
+                        <TableCell>
+                          <div className="flex items-center gap-2">
+                            <ShieldAlert className="h-4 w-4 text-muted-foreground" />
+                            <div>
+                              <div className="font-medium">{p.name}</div>
+                              <div className="text-xs text-muted-foreground">
+                                {p.desc || "-"}
+                              </div>
                             </div>
                           </div>
-                        </div>
-                      </TableCell>
-                      <TableCell>{policyTypeLabel(p.type)}</TableCell>
-                      <TableCell>
-                        {policyTargetSummary(
-                          p,
-                          dimensionNameMap,
-                          taskNameMap,
-                          t,
-                        )}
-                      </TableCell>
-                      <TableCell className="max-w-[360px] truncate text-xs text-muted-foreground">
-                        {policyRuleSummary(p, t)}
-                      </TableCell>
-                      <TableCell>
-                        <div className="flex flex-wrap gap-1">
-                          {p.autoCreateIncident ? (
-                            <Badge variant="secondary">自动事件</Badge>
-                          ) : null}
-                          {p.runbookId ? (
-                            <Badge variant="outline">
-                              {runbookNameMap[Number(p.runbookId)] ||
-                                `预案#${p.runbookId}`}
-                            </Badge>
-                          ) : null}
-                          {Array.isArray(p.maintenanceWindowIds) &&
-                          p.maintenanceWindowIds.length > 0 ? (
-                            <Badge variant="outline">
-                              维护窗口 {p.maintenanceWindowIds.length}
-                            </Badge>
-                          ) : null}
-                          {!p.autoCreateIncident &&
-                          !p.runbookId &&
-                          (!Array.isArray(p.maintenanceWindowIds) ||
-                            p.maintenanceWindowIds.length === 0) ? (
-                            <span className="text-xs text-muted-foreground">
-                              -
-                            </span>
-                          ) : null}
-                        </div>
-                      </TableCell>
-                      <TableCell>
-                        {readPolicyActionIDs(p, "channel").length}
-                      </TableCell>
-                      <TableCell>
-                        {readPolicyActionIDs(p, "executor").length}
-                      </TableCell>
-                      <TableCell>
-                        {p.enabled !== false ? (
-                          <Badge variant="secondary">启用</Badge>
-                        ) : (
-                          <Badge variant="secondary">停用</Badge>
-                        )}
-                      </TableCell>
-                      <TableCell>
-                        <div className="flex justify-end items-center gap-1.5">
-                          <Switch
-                            size="sm"
-                            checked={p.enabled !== false}
-                            disabled={
-                              togglePolicyMut.isPending &&
-                              togglingPolicyID === p.id
-                            }
-                            onCheckedChange={(checked) =>
-                              togglePolicyMut.mutate({
-                                id: p.id,
-                                enabled: !!checked,
-                              })
-                            }
-                          />
-                          <Button
-                            variant="ghost"
-                            size="icon"
-                            className="text-muted-foreground hover:text-foreground"
-                            onClick={() => openEdit(p)}
-                          >
-                            <Pencil className="h-4 w-4" />
-                          </Button>
-                          <Button
-                            variant="ghost"
-                            size="icon"
-                            className="text-muted-foreground hover:text-destructive"
-                            onClick={() => setDeleteTarget(p)}
-                          >
-                            <Trash2 className="h-4 w-4" />
-                          </Button>
-                        </div>
-                      </TableCell>
-                    </TableRow>
-                  ))
+                        </TableCell>
+                        <TableCell>{policyTypeLabel(p.type)}</TableCell>
+                        <TableCell>
+                          {policyTargetSummary(
+                            p,
+                            dimensionNameMap,
+                            taskNameMap,
+                            t,
+                          )}
+                        </TableCell>
+                        <TableCell className="max-w-[360px] truncate text-xs text-muted-foreground">
+                          {policyRuleSummary(p, t)}
+                        </TableCell>
+                        <TableCell>
+                          <div className="flex flex-wrap gap-1">
+                            {p.autoCreateIncident ? (
+                              <Badge variant="secondary">自动事件</Badge>
+                            ) : null}
+                            {p.runbookId ? (
+                              <Badge variant="outline">
+                                {runbookNameMap[Number(p.runbookId)] ||
+                                  `预案#${p.runbookId}`}
+                              </Badge>
+                            ) : null}
+                            {Array.isArray(p.maintenanceWindowIds) &&
+                            p.maintenanceWindowIds.length > 0 ? (
+                              <Badge variant="outline">
+                                维护窗口 {p.maintenanceWindowIds.length}
+                              </Badge>
+                            ) : null}
+                            {!p.autoCreateIncident &&
+                            !p.runbookId &&
+                            (!Array.isArray(p.maintenanceWindowIds) ||
+                              p.maintenanceWindowIds.length === 0) ? (
+                              <span className="text-xs text-muted-foreground">
+                                -
+                              </span>
+                            ) : null}
+                          </div>
+                        </TableCell>
+                        <TableCell>
+                          {readPolicyActionIDs(p, "channel").length}
+                        </TableCell>
+                        <TableCell>
+                          {readPolicyActionIDs(p, "executor").length}
+                        </TableCell>
+                        <TableCell>
+                          {p.enabled !== false ? (
+                            <Badge variant="secondary">启用</Badge>
+                          ) : (
+                            <Badge variant="secondary">停用</Badge>
+                          )}
+                        </TableCell>
+                        <TableCell>
+                          <div className="flex justify-end items-center gap-1.5">
+                            <Switch
+                              size="sm"
+                              checked={p.enabled !== false}
+                              disabled={
+                                togglePolicyMut.isPending &&
+                                togglingPolicyID === p.id
+                              }
+                              onCheckedChange={(checked) =>
+                                togglePolicyMut.mutate({
+                                  id: p.id,
+                                  enabled: !!checked,
+                                })
+                              }
+                            />
+                            <Button
+                              variant="ghost"
+                              size="icon"
+                              className="text-muted-foreground hover:text-foreground"
+                              onClick={() => openEdit(p)}
+                            >
+                              <Pencil className="h-4 w-4" />
+                            </Button>
+                            <Button
+                              variant="ghost"
+                              size="icon"
+                              className="text-muted-foreground hover:text-destructive"
+                              onClick={() => setDeleteTarget(p)}
+                            >
+                              <Trash2 className="h-4 w-4" />
+                            </Button>
+                          </div>
+                        </TableCell>
+                      </TableRow>
+                    ),
+                  )
                 )}
               </TableBody>
                 </Table>
@@ -1252,18 +1401,91 @@ export function AlertPolicyPage() {
           </div>
         </TabsContent>
 
-        <TabsContent value="noise" className="mt-0">
-          <AlertNoisePage embedded />
-        </TabsContent>
+        {!isTenant && (
+          <TabsContent value="noise" className="mt-0">
+            <AlertNoisePage embedded />
+          </TabsContent>
+        )}
       </Tabs>
 
       <Dialog open={dialogOpen} onOpenChange={setDialogOpen}>
-        <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-[900px]">
+        <DialogContent className={isTenant ? "sm:max-w-[520px]" : "max-h-[90vh] overflow-y-auto sm:max-w-[900px]"}>
           <DialogHeader>
             <DialogTitle>
               {editingItem ? "编辑告警策略" : "新建告警策略"}
             </DialogTitle>
           </DialogHeader>
+
+          {isTenant ? (
+            <>
+              <div className="grid gap-4 py-2">
+                <div className="grid gap-2">
+                  <Label>策略名称</Label>
+                  <Input
+                    maxLength={256}
+                    value={tenantForm.name}
+                    onChange={(e) =>
+                      setTenantForm((prev) => ({ ...prev, name: e.target.value }))
+                    }
+                  />
+                </div>
+                <div className="grid gap-2">
+                  <Label>关联任务</Label>
+                  <Select
+                    value={tenantForm.taskId}
+                    disabled={!!editingItem}
+                    onValueChange={(v) =>
+                      setTenantForm((prev) => ({ ...prev, taskId: v }))
+                    }
+                  >
+                    <SelectTrigger>
+                      <SelectValue placeholder="请选择任务" />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {(Array.isArray(tasks) ? tasks : []).map((task: any) => (
+                        <SelectItem key={task.id} value={String(task.id)}>
+                          {task.name}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </div>
+                <div className="grid gap-2">
+                  <Label>同一探针连续失败几次触发告警</Label>
+                  <Input
+                    type="number"
+                    min={1}
+                    max={100}
+                    value={tenantForm.failures}
+                    onChange={(e) =>
+                      setTenantForm((prev) => ({ ...prev, failures: e.target.value }))
+                    }
+                  />
+                  <p className="text-xs text-muted-foreground">
+                    后续首次成功时自动恢复。
+                  </p>
+                </div>
+                <div className="flex items-center justify-between rounded border p-3">
+                  <Label>启用策略</Label>
+                  <Switch
+                    checked={tenantForm.enabled}
+                    onCheckedChange={(checked) =>
+                      setTenantForm((prev) => ({ ...prev, enabled: !!checked }))
+                    }
+                  />
+                </div>
+              </div>
+              <DialogFooter>
+                <Button variant="outline" onClick={() => setDialogOpen(false)}>
+                  取消
+                </Button>
+                <Button disabled={saving} onClick={submitTenantPolicy}>
+                  {saving ? "保存中..." : "保存"}
+                </Button>
+              </DialogFooter>
+            </>
+          ) : (
+            <>
 
           <div className="grid gap-4 py-2">
             <div className="grid gap-2">
@@ -2122,6 +2344,8 @@ export function AlertPolicyPage() {
               {saving ? "保存中..." : "保存"}
             </Button>
           </DialogFooter>
+            </>
+          )}
         </DialogContent>
       </Dialog>
 

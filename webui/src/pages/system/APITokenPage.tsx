@@ -5,6 +5,7 @@ import { toast } from "sonner";
 
 import { apiDelete, apiGet, apiPost } from "@/lib/api";
 import { formatDateTime } from "@/lib/frontend-utils";
+import { useWorkspace } from "@/lib/workspace";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
@@ -28,6 +29,8 @@ import {
 
 export function APITokenPage() {
   const qc = useQueryClient();
+  const { isTenant, canWrite } = useWorkspace();
+  const editable = !isTenant || canWrite;
   const [dialogOpen, setDialogOpen] = useState(false);
   const [createdToken, setCreatedToken] = useState("");
   const [form, setForm] = useState({
@@ -37,18 +40,26 @@ export function APITokenPage() {
   });
 
   const { data = [], isLoading, isFetching, refetch } = useQuery({
-    queryKey: ["api-tokens"],
-    queryFn: () => apiGet("/api-tokens"),
+    queryKey: ["api-tokens", isTenant ? "tenant" : "admin"],
+    queryFn: () => apiGet(isTenant ? "/tenant/api-tokens" : "/api-tokens"),
   });
   const tokens = Array.isArray(data) ? data : [];
 
   const createMut = useMutation({
     mutationFn: () =>
-      apiPost("/api-tokens", {
-        name: form.name.trim(),
-        description: form.description.trim(),
-        expiresAt: form.expiresAt ? new Date(form.expiresAt).toISOString() : null,
-      }),
+      apiPost(
+        isTenant ? "/tenant/api-tokens" : "/api-tokens",
+        isTenant
+          ? {
+              name: form.name.trim(),
+              expiresAt: form.expiresAt ? new Date(form.expiresAt).toISOString() : null,
+            }
+          : {
+              name: form.name.trim(),
+              description: form.description.trim(),
+              expiresAt: form.expiresAt ? new Date(form.expiresAt).toISOString() : null,
+            },
+      ),
     onSuccess: (res: any) => {
       setCreatedToken(res?.token || "");
       toast.success("API Token 已创建");
@@ -58,7 +69,8 @@ export function APITokenPage() {
   });
 
   const revokeMut = useMutation({
-    mutationFn: (id: number) => apiPost(`/api-tokens/${id}/revoke`, {}),
+    mutationFn: (id: number) =>
+      apiPost(isTenant ? `/tenant/api-tokens/${id}/revoke` : `/api-tokens/${id}/revoke`, {}),
     onSuccess: () => {
       toast.success("Token 已吊销");
       qc.invalidateQueries({ queryKey: ["api-tokens"] });
@@ -100,10 +112,12 @@ export function APITokenPage() {
           <Button variant="outline" size="icon" onClick={() => refetch()}>
             <RotateCw className={`h-4 w-4 ${isFetching ? "animate-spin" : ""}`} />
           </Button>
-          <Button onClick={openCreate}>
-            <Plus className="mr-2 h-4 w-4" />
-            新建 Token
-          </Button>
+          {editable && (
+            <Button onClick={openCreate}>
+              <Plus className="mr-2 h-4 w-4" />
+              新建 Token
+            </Button>
+          )}
         </div>
       </div>
 
@@ -153,17 +167,27 @@ export function APITokenPage() {
                   <TableCell>
                     <div className="space-y-1">
                       <div className="text-sm">{formatDateTime(item.expiresAt)}</div>
-                      {item.revokedAt ? <Badge variant="destructive">已吊销</Badge> : <Badge variant="secondary">有效</Badge>}
+                      {item.revokedAt ? (
+                        <Badge variant="destructive">已吊销</Badge>
+                      ) : item.active === false ? (
+                        <Badge variant="outline">已失效</Badge>
+                      ) : (
+                        <Badge variant="secondary">有效</Badge>
+                      )}
                     </div>
                   </TableCell>
                   <TableCell>
                     <div className="flex justify-end gap-1">
-                      {!item.revokedAt ? (
+                      {editable && !item.revokedAt && item.active !== false ? (
                         <Button variant="outline" size="sm" onClick={() => revokeMut.mutate(item.id)}>吊销</Button>
+                      ) : isTenant ? (
+                        <span className="text-muted-foreground">-</span>
                       ) : null}
-                      <Button variant="ghost" size="icon" className="hover:text-destructive" onClick={() => deleteMut.mutate(item.id)}>
-                        <Trash2 className="h-4 w-4" />
-                      </Button>
+                      {!isTenant && (
+                        <Button variant="ghost" size="icon" className="hover:text-destructive" onClick={() => deleteMut.mutate(item.id)}>
+                          <Trash2 className="h-4 w-4" />
+                        </Button>
+                      )}
                     </div>
                   </TableCell>
                 </TableRow>
@@ -181,10 +205,12 @@ export function APITokenPage() {
               <Label>名称</Label>
               <Input value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} />
             </div>
-            <div className="grid gap-2 md:col-span-2">
-              <Label>描述</Label>
-              <Input value={form.description} onChange={(e) => setForm({ ...form, description: e.target.value })} />
-            </div>
+            {!isTenant && (
+              <div className="grid gap-2 md:col-span-2">
+                <Label>描述</Label>
+                <Input value={form.description} onChange={(e) => setForm({ ...form, description: e.target.value })} />
+              </div>
+            )}
             <div className="grid gap-2">
               <Label>过期时间</Label>
               <Input type="datetime-local" value={form.expiresAt} onChange={(e) => setForm({ ...form, expiresAt: e.target.value })} />

@@ -49,6 +49,7 @@ import {
   TooltipTrigger,
 } from "@/components/ui/tooltip";
 import { apiGet, apiPost, apiPut, apiDelete } from "@/lib/api";
+import { useWorkspace } from "@/lib/workspace";
 import { toast } from "sonner";
 import { TablePagination } from "@/components/common/TablePagination";
 import { useTablePagination } from "@/hooks/use-table-pagination";
@@ -56,6 +57,8 @@ import { useTablePagination } from "@/hooks/use-table-pagination";
 export function DimensionPage() {
   const { t } = useTranslation();
   const qc = useQueryClient();
+  const { isTenant, canWrite } = useWorkspace();
+  const editable = !isTenant || canWrite;
   const [isDialogOpen, setIsDialogOpen] = useState(false);
   const [editingDim, setEditingDim] = useState<any>(null);
   const [formData, setFormData] = useState({
@@ -66,20 +69,28 @@ export function DimensionPage() {
   const [searchQuery, setSearchQuery] = useState("");
 
   const { data: dimensions, isLoading } = useQuery({
-    queryKey: ["dimensions"],
-    queryFn: () => apiGet("/dimensions"),
+    queryKey: ["dimensions", isTenant ? "tenant" : "admin"],
+    queryFn: () => apiGet(isTenant ? "/tenant/dimensions" : "/dimensions"),
   });
   const { data: tasks = [] } = useQuery({
-    queryKey: ["tasks"],
-    queryFn: () => apiGet("/tasks"),
+    queryKey: ["tasks", isTenant ? "tenant" : "admin"],
+    queryFn: () => apiGet(isTenant ? "/tenant/tasks" : "/tasks"),
   });
   const { data: taskDimensions = [] } = useQuery({
     queryKey: ["task-dimensions"],
     queryFn: () => apiGet("/relation/task-dimension"),
+    enabled: !isTenant,
   });
 
   const createMut = useMutation({
-    mutationFn: (data: any) => apiPost("/dimensions", data),
+    mutationFn: (data: any) =>
+      isTenant
+        ? apiPost("/tenant/dimensions", {
+            name: String(data.name || "").trim(),
+            description: String(data.desc || "").trim(),
+            taskIds: data.taskIds || [],
+          })
+        : apiPost("/dimensions", data),
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ["dimensions"] });
       qc.invalidateQueries({ queryKey: ["task-dimensions"] });
@@ -87,12 +98,18 @@ export function DimensionPage() {
       resetForm();
       toast.success("维度创建成功");
     },
-    onError: () => toast.error("创建失败"),
+    onError: (err: any) => toast.error(err?.message || "创建失败"),
   });
 
   const updateMut = useMutation({
     mutationFn: ({ id, data }: { id: number; data: any }) =>
-      apiPut(`/dimensions/${id}`, data),
+      isTenant
+        ? apiPut(`/tenant/dimensions/${id}`, {
+            name: String(data.name || "").trim(),
+            description: String(data.desc || "").trim(),
+            taskIds: data.taskIds || [],
+          })
+        : apiPut(`/dimensions/${id}`, data),
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ["dimensions"] });
       qc.invalidateQueries({ queryKey: ["task-dimensions"] });
@@ -100,16 +117,18 @@ export function DimensionPage() {
       resetForm();
       toast.success("维度更新成功");
     },
-    onError: () => toast.error("更新失败"),
+    onError: (err: any) => toast.error(err?.message || "更新失败"),
   });
 
   const deleteMut = useMutation({
-    mutationFn: (id: number) => apiDelete(`/dimensions/${id}`),
+    mutationFn: (id: number) =>
+      apiDelete(isTenant ? `/tenant/dimensions/${id}` : `/dimensions/${id}`),
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ["dimensions"] });
       qc.invalidateQueries({ queryKey: ["task-dimensions"] });
       toast.success("已删除");
     },
+    onError: (err: any) => toast.error(err?.message || "删除失败"),
   });
 
   const resetForm = () => {
@@ -118,14 +137,16 @@ export function DimensionPage() {
   };
 
   const handleEdit = (dim: any) => {
-    const linkedTaskIds = (Array.isArray(taskDimensions) ? taskDimensions : [])
-      .filter((rel: any) => rel.dimensionId === dim.id)
-      .map((rel: any) => Number(rel.taskId))
-      .filter((id: number) => Number.isFinite(id));
+    const linkedTaskIds = isTenant
+      ? (Array.isArray(dim.taskIds) ? dim.taskIds : []).map((id: any) => Number(id))
+      : (Array.isArray(taskDimensions) ? taskDimensions : [])
+          .filter((rel: any) => rel.dimensionId === dim.id)
+          .map((rel: any) => Number(rel.taskId))
+          .filter((id: number) => Number.isFinite(id));
     setEditingDim(dim);
     setFormData({
       name: dim.name,
-      desc: dim.desc || "",
+      desc: dim.description || dim.desc || "",
       taskIds: linkedTaskIds,
     });
     setIsDialogOpen(true);
@@ -184,15 +205,17 @@ export function DimensionPage() {
             </TooltipTrigger>
             <TooltipContent>刷新</TooltipContent>
           </Tooltip>
-          <Button
-            onClick={() => {
-              resetForm();
-              setIsDialogOpen(true);
-            }}
-          >
-            <Plus className="mr-2 h-4 w-4" />
-            {t("dimension.newDimension")}
-          </Button>
+          {editable && (
+            <Button
+              onClick={() => {
+                resetForm();
+                setIsDialogOpen(true);
+              }}
+            >
+              <Plus className="mr-2 h-4 w-4" />
+              {t("dimension.newDimension")}
+            </Button>
+          )}
         </div>
       </div>
 
@@ -206,16 +229,18 @@ export function DimensionPage() {
                 <TableHead className="text-center">
                   {t("dimension.taskCount")}
                 </TableHead>
-                <TableHead className="text-right">
-                  {t("common.actions")}
-                </TableHead>
+                {editable && (
+                  <TableHead className="text-right">
+                    {t("common.actions")}
+                  </TableHead>
+                )}
               </TableRow>
             </TableHeader>
             <TableBody>
               {isLoading ? (
                 <TableRow>
                   <TableCell
-                    colSpan={4}
+                    colSpan={editable ? 4 : 3}
                     className="h-32 text-center text-muted-foreground"
                   >
                     <Loader2 className="mx-auto h-5 w-5 animate-spin" />
@@ -224,7 +249,7 @@ export function DimensionPage() {
               ) : !filteredDimensions?.length ? (
                 <TableRow>
                   <TableCell
-                    colSpan={4}
+                    colSpan={editable ? 4 : 3}
                     className="h-32 text-center text-muted-foreground"
                   >
                     {t("common.noData")}
@@ -240,14 +265,15 @@ export function DimensionPage() {
                       </div>
                     </TableCell>
                     <TableCell className="max-w-[300px] truncate text-muted-foreground text-sm">
-                      {dim.desc || "-"}
+                      {dim.description || dim.desc || "-"}
                     </TableCell>
                     <TableCell className="text-center">
                       <Badge variant="secondary" className="font-mono">
-                        {dim.countTasks || 0}
+                        {dim.countTasks ?? (Array.isArray(dim.taskIds) ? dim.taskIds.length : 0)}
                       </Badge>
                     </TableCell>
-                    <TableCell className="text-right">
+                    {editable && (
+                      <TableCell className="text-right">
                       <div className="flex justify-end gap-1">
                         <Tooltip>
                           <TooltipTrigger asChild>
@@ -301,6 +327,7 @@ export function DimensionPage() {
                         </AlertDialog>
                       </div>
                     </TableCell>
+                    )}
                   </TableRow>
                 ))
               )}

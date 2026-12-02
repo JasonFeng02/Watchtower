@@ -13,6 +13,7 @@ import {
 } from "lucide-react";
 
 import { apiGet } from "@/lib/api";
+import { useWorkspace } from "@/lib/workspace";
 import { TablePagination } from "@/components/common/TablePagination";
 import { useTablePagination } from "@/hooks/use-table-pagination";
 import { alertTypeLabel as formatAlertTypeLabel } from "./shared";
@@ -226,6 +227,7 @@ function DataIDBubble({
 
 export function AlertRecordsPage() {
   const { t } = useTranslation();
+  const { isTenant } = useWorkspace();
   const [searchQuery, setSearchQuery] = useState("");
   const [dimensionFilter, setDimensionFilter] = useState("all");
 
@@ -234,32 +236,42 @@ export function AlertRecordsPage() {
     isLoading,
     refetch,
   } = useQuery({
-    queryKey: ["alerts", dimensionFilter],
+    queryKey: ["alerts", isTenant ? "tenant" : "admin", dimensionFilter],
     queryFn: () =>
       apiGet(
-        "/alerts",
-        dimensionFilter === "all"
-          ? undefined
-          : { dimensionId: Number(dimensionFilter) },
+        isTenant ? "/tenant/ops/alert-records" : "/alerts",
+        !isTenant && dimensionFilter !== "all"
+          ? { dimensionId: Number(dimensionFilter) }
+          : undefined,
       ),
   });
 
   const { data: tasks = [] } = useQuery({
-    queryKey: ["alert-records-tasks"],
-    queryFn: () => apiGet("/tasks"),
+    queryKey: ["alert-records-tasks", isTenant ? "tenant" : "admin"],
+    queryFn: () => apiGet(isTenant ? "/tenant/tasks" : "/tasks"),
   });
   const { data: probes = [] } = useQuery({
-    queryKey: ["alert-records-probes"],
-    queryFn: () => apiGet("/prober"),
+    queryKey: ["alert-records-probes", isTenant ? "tenant" : "admin"],
+    queryFn: () => apiGet(isTenant ? "/tenant/probes" : "/prober"),
   });
   const { data: dimensions = [] } = useQuery({
-    queryKey: ["dimensions"],
-    queryFn: () => apiGet("/dimensions"),
+    queryKey: ["dimensions", isTenant ? "tenant" : "admin"],
+    queryFn: () => apiGet(isTenant ? "/tenant/dimensions" : "/dimensions"),
   });
-  const { data: taskDimensions = [] } = useQuery({
+  const { data: adminTaskDimensions = [] } = useQuery({
     queryKey: ["task-dimensions"],
     queryFn: () => apiGet("/relation/task-dimension"),
+    enabled: !isTenant,
   });
+  const taskDimensions = useMemo(() => {
+    if (!isTenant) return adminTaskDimensions;
+    return (Array.isArray(dimensions) ? dimensions : []).flatMap((dim: any) =>
+      (Array.isArray(dim?.taskIds) ? dim.taskIds : []).map((taskId: any) => ({
+        dimensionId: dim.id,
+        taskId,
+      })),
+    );
+  }, [adminTaskDimensions, dimensions, isTenant]);
 
   const taskNameMap = useMemo(() => {
     const map: Record<number, string> = {};
@@ -302,6 +314,14 @@ export function AlertRecordsPage() {
 
   const filteredAlerts = (Array.isArray(alerts) ? alerts : []).filter(
     (a: any) => {
+      if (isTenant && dimensionFilter !== "all") {
+        const matchDim = (Array.isArray(taskDimensions) ? taskDimensions : []).some(
+          (rel: any) =>
+            Number(rel.taskId) === Number(a.taskId) &&
+            Number(rel.dimensionId) === Number(dimensionFilter),
+        );
+        if (!matchDim) return false;
+      }
       const keyword = searchQuery.toLowerCase();
       const objectName = getAlertObjectName(a, taskNameMap, probeNameMap);
       const probeName =
@@ -321,6 +341,7 @@ export function AlertRecordsPage() {
         probeName.toLowerCase().includes(keyword) ||
         dimensionText.toLowerCase().includes(keyword) ||
         alertTypeText.includes(keyword) ||
+        (a.name || "").toLowerCase().includes(keyword) ||
         (a.alertType || "").toLowerCase().includes(keyword) ||
         (a.alertRule || "").toLowerCase().includes(keyword) ||
         (a.level || "").toLowerCase().includes(keyword) ||
@@ -421,7 +442,7 @@ export function AlertRecordsPage() {
                   pagedAlerts.map((a: any, index: number) => (
                     <TableRow key={a.id || a.dataId || index}>
                       <TableCell className="text-sm text-muted-foreground">
-                        {dayjs(a.timestamp).format("YYYY-MM-DD HH:mm:ss")}
+                        {dayjs(a.updatedAt || a.createdAt || a.timestamp).format("YYYY-MM-DD HH:mm:ss")}
                       </TableCell>
                       <TableCell>
                         <div className="flex items-center gap-2">
@@ -445,7 +466,7 @@ export function AlertRecordsPage() {
                         </div>
                       </TableCell>
                       <TableCell className="font-mono text-xs text-muted-foreground">
-                        {Number(a.alertPolicyId) > 0 ? a.alertPolicyId : "-"}
+                        {a.policyId || (Number(a.alertPolicyId) > 0 ? a.alertPolicyId : "-")}
                       </TableCell>
                       <TableCell>
                         <div className="flex flex-col">
@@ -476,33 +497,48 @@ export function AlertRecordsPage() {
                         {isTaskRelatedAlert(a) ? (a.taskProbeId ?? "-") : "-"}
                       </TableCell>
                       <TableCell>
-                        <div className="flex flex-col">
-                          <span className="text-sm font-medium">
-                            {formatAlertTypeLabel(a.alertType || "", t)}
-                          </span>
-                          <span className="text-xs text-muted-foreground">
-                            {a.alertRule} (Value:{" "}
-                            {Number(a.alertValue || 0).toFixed(2)})
-                          </span>
-                        </div>
+                        {isTenant ? (
+                          <div className="flex flex-col">
+                            <span className="text-sm font-medium">{a.name || "-"}</span>
+                            {a.note && <span className="text-xs text-muted-foreground">{a.note}</span>}
+                          </div>
+                        ) : (
+                          <div className="flex flex-col">
+                            <span className="text-sm font-medium">
+                              {formatAlertTypeLabel(a.alertType || "", t)}
+                            </span>
+                            <span className="text-xs text-muted-foreground">
+                              {a.alertRule} (Value:{" "}
+                              {Number(a.alertValue || 0).toFixed(2)})
+                            </span>
+                          </div>
+                        )}
                       </TableCell>
                       <TableCell>{severityBadge(a.level)}</TableCell>
                       <TableCell>
-                        {a.status === "resolved" ? (
+                        {a.status === "resolved" || a.status === "recovered" ? (
                           <span className="flex items-center text-sm font-medium">
-                            <CheckCircle2 className="mr-1.5 h-4 w-4" /> Resolved
+                            <CheckCircle2 className="mr-1.5 h-4 w-4" /> {isTenant ? "已恢复" : "Resolved"}
+                          </span>
+                        ) : a.status === "acknowledged" ? (
+                          <span className="flex items-center text-sm font-medium text-muted-foreground">
+                            <CheckCircle2 className="mr-1.5 h-4 w-4" /> 已确认
                           </span>
                         ) : (
                           <span className="flex items-center text-sm font-medium text-destructive">
-                            <AlertTriangle className="mr-1.5 h-4 w-4" /> Firing
+                            <AlertTriangle className="mr-1.5 h-4 w-4" /> {isTenant ? "告警中" : "Firing"}
                           </span>
                         )}
                       </TableCell>
                       <TableCell>
-                        {a.systemAlert ||
-                        a.measurement === "license" ||
-                        a.measurement === "uptime" ||
-                        a.measurement === "ipam" ? (
+                        {isTenant ? (
+                          <span className="text-xs text-muted-foreground">
+                            {a.note || "-"}
+                          </span>
+                        ) : a.systemAlert ||
+                          a.measurement === "license" ||
+                          a.measurement === "uptime" ||
+                          a.measurement === "ipam" ? (
                           <span className="text-xs text-muted-foreground">
                             {a.measurement === "uptime"
                               ? "探针状态告警"

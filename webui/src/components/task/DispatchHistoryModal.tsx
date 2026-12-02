@@ -18,6 +18,7 @@ import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { apiGet } from "@/lib/api";
+import { useWorkspace } from "@/lib/workspace";
 import dayjs from "dayjs";
 
 interface DispatchHistoryModalProps {
@@ -25,15 +26,35 @@ interface DispatchHistoryModalProps {
   onClose: () => void;
 }
 
+const runStatusLabels: Record<string, string> = {
+  pending: "待下发",
+  sent: "已下发",
+  success: "成功",
+  failed: "失败",
+  timeout: "超时",
+};
+
 export function DispatchHistoryModal({
   taskId,
   onClose,
 }: DispatchHistoryModalProps) {
+  const { isTenant } = useWorkspace();
   const { data: dispatches, isLoading } = useQuery({
-    queryKey: ["onetime-dispatches", taskId],
-    queryFn: () => apiGet(`/tasks/onetime/${taskId}/dispatches`),
+    queryKey: ["onetime-dispatches", isTenant ? "tenant" : "admin", taskId],
+    queryFn: () =>
+      apiGet(
+        isTenant
+          ? `/tenant/tasks/${taskId}/runs`
+          : `/tasks/onetime/${taskId}/dispatches`,
+      ),
     enabled: !!taskId,
   });
+  const { data: tenantProbes = [] } = useQuery({
+    queryKey: ["probes", "tenant"],
+    queryFn: () => apiGet<Array<{ id: number; name: string }>>("/tenant/probes"),
+    enabled: isTenant && !!taskId,
+  });
+  const probeNameMap = new Map(tenantProbes.map((p) => [p.id, p.name]));
 
   return (
     <Dialog open={!!taskId} onOpenChange={(open) => !open && onClose()}>
@@ -69,21 +90,31 @@ export function DispatchHistoryModal({
                     </TableRow>
                   ) : (
                     dispatches?.map((d: any) => (
-                      <TableRow key={d.id}>
+                      <TableRow key={d.id || d.dispatchKey}>
                         <TableCell className="w-[180px] font-mono text-sm align-top py-4">
                           {dayjs(d.createdAt).format("YYYY-MM-DD HH:mm:ss")}
                         </TableCell>
                         <TableCell className="py-2">
                           <div className="flex flex-wrap gap-2">
-                            {d.probes?.map((probe: string) => (
-                              <Badge
-                                key={probe}
-                                variant="outline"
-                                className="bg-green-50 text-green-600 border-green-200 font-normal px-2 py-0.5 rounded-md"
-                              >
-                                {probe}
-                              </Badge>
-                            ))}
+                            {isTenant
+                              ? d.results?.map((r: any) => (
+                                  <Badge
+                                    key={r.probeId}
+                                    variant={r.status === "failed" || r.status === "timeout" ? "destructive" : "outline"}
+                                    className="font-normal px-2 py-0.5 rounded-md"
+                                  >
+                                    {probeNameMap.get(r.probeId) || `探针 #${r.probeId}`} · {runStatusLabels[r.status] || r.status}
+                                  </Badge>
+                                ))
+                              : d.probes?.map((probe: string) => (
+                                  <Badge
+                                    key={probe}
+                                    variant="outline"
+                                    className="bg-green-50 text-green-600 border-green-200 font-normal px-2 py-0.5 rounded-md"
+                                  >
+                                    {probe}
+                                  </Badge>
+                                ))}
                           </div>
                         </TableCell>
                       </TableRow>

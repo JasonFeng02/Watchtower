@@ -15,6 +15,8 @@ import {
 import { toast } from "sonner";
 
 import { apiDelete, apiGet, apiPost, apiPut } from "@/lib/api";
+import { useWorkspace } from "@/lib/workspace";
+import { channelName, canMarkDeliveryRead } from "@/lib/tenantNotifications";
 import { TablePagination } from "@/components/common/TablePagination";
 import { useTablePagination } from "@/hooks/use-table-pagination";
 import { Badge } from "@/components/ui/badge";
@@ -108,6 +110,8 @@ function parseProbeIds(input: string): number[] {
 export function AlertActionPage() {
   const { t } = useTranslation();
   const qc = useQueryClient();
+  const { isTenant, canWrite } = useWorkspace();
+  const editable = !isTenant || canWrite;
 
   const [searchQuery, setSearchQuery] = useState("");
   const [dimensionFilter, setDimensionFilter] = useState("all");
@@ -121,18 +125,41 @@ export function AlertActionPage() {
   const [logPolicyIdFilter, setLogPolicyIdFilter] = useState("");
   const [logDimensionFilter, setLogDimensionFilter] = useState("all");
   const [form, setForm] = useState<ActionForm>(DEFAULT_FORM);
+  const [tenantForm, setTenantForm] = useState({
+    name: "",
+    policyId: "",
+    methodId: "",
+    enabled: true,
+  });
 
   const {
     data: actions = [],
     isLoading,
     refetch,
   } = useQuery({
-    queryKey: ["actions"],
-    queryFn: () => apiGet("/actions"),
+    queryKey: ["actions", isTenant ? "tenant" : "admin"],
+    queryFn: () => apiGet(isTenant ? "/tenant/ops/actions" : "/actions"),
   });
   const { data: dimensions = [] } = useQuery({
     queryKey: ["dimensions"],
     queryFn: () => apiGet("/dimensions"),
+    enabled: !isTenant,
+  });
+  const { data: tenantPolicies = [] } = useQuery({
+    queryKey: ["alertPolicies", "tenant"],
+    queryFn: () => apiGet("/tenant/ops/policies"),
+    enabled: isTenant,
+  });
+  const { data: tenantMethods = [] } = useQuery({
+    queryKey: ["actions", "tenant-methods"],
+    queryFn: () => apiGet("/tenant/ops/methods"),
+    enabled: isTenant,
+  });
+  const { data: tenantDeliveries = [], refetch: refetchDeliveries } = useQuery({
+    queryKey: ["tenant", "deliveries"],
+    queryFn: () => apiGet("/tenant/ops/deliveries"),
+    enabled: isTenant,
+    refetchInterval: 15_000,
   });
   const {
     data: actionLogs = [],
@@ -148,7 +175,7 @@ export function AlertActionPage() {
           ? {}
           : { dimensionId: Number(logDimensionFilter) }),
       }),
-    enabled: !!logTarget?.id,
+    enabled: !isTenant && !!logTarget?.id,
   });
 
   useEffect(() => {
@@ -193,13 +220,14 @@ export function AlertActionPage() {
   const executorActions = useMemo(
     () =>
       (Array.isArray(actions) ? actions : [])
-        .filter(
-          (x: any) =>
-            x.kind === "executor" ||
-            x.actionType === "DispatchOneTimeTaskAction",
+        .filter((x: any) =>
+          isTenant
+            ? true
+            : x.kind === "executor" ||
+              x.actionType === "DispatchOneTimeTaskAction",
         )
         .filter((x: any) =>
-          dimensionFilter === "all"
+          isTenant || dimensionFilter === "all"
             ? true
             : Number(x.dimensionId || 0) === Number(dimensionFilter),
         )
@@ -210,7 +238,7 @@ export function AlertActionPage() {
             (x.actionType || "").toLowerCase().includes(kw)
           );
         }),
-    [actions, searchQuery, dimensionFilter],
+    [actions, searchQuery, dimensionFilter, isTenant],
   );
 
   const {
@@ -224,7 +252,8 @@ export function AlertActionPage() {
   } = useTablePagination(executorActions);
 
   const createMut = useMutation({
-    mutationFn: (payload: any) => apiPost("/actions", payload),
+    mutationFn: (payload: any) =>
+      apiPost(isTenant ? "/tenant/ops/actions" : "/actions", payload),
     onSuccess: () => {
       toast.success("告警动作创建成功");
       setDialogOpen(false);
@@ -235,8 +264,8 @@ export function AlertActionPage() {
   });
 
   const updateMut = useMutation({
-    mutationFn: ({ id, payload }: { id: number; payload: any }) =>
-      apiPut(`/actions/${id}`, payload),
+    mutationFn: ({ id, payload }: { id: number | string; payload: any }) =>
+      apiPut(isTenant ? `/tenant/ops/actions/${id}` : `/actions/${id}`, payload),
     onSuccess: () => {
       toast.success("告警动作更新成功");
       setDialogOpen(false);
@@ -244,6 +273,16 @@ export function AlertActionPage() {
       qc.invalidateQueries({ queryKey: ["alertPolicies"] });
     },
     onError: (err: any) => toast.error(`更新失败: ${err.message}`),
+  });
+
+  const markDeliveryReadMut = useMutation({
+    mutationFn: (id: string) =>
+      apiPut(`/tenant/ops/deliveries/${id}`, { status: "read" }),
+    onSuccess: () => {
+      toast.success("已标记为已读");
+      qc.invalidateQueries({ queryKey: ["tenant", "deliveries"] });
+    },
+    onError: (err: any) => toast.error(`操作失败: ${err.message}`),
   });
 
   const deleteMut = useMutation({
@@ -259,13 +298,28 @@ export function AlertActionPage() {
 
   const openNew = () => {
     setEditingItem(null);
+    if (isTenant) {
+      setTenantForm({ name: "", policyId: "", methodId: "", enabled: true });
+      setDialogOpen(true);
+      return;
+    }
     setForm(DEFAULT_FORM);
     setDialogOpen(true);
   };
 
   const openEdit = (item: any) => {
-    const cfg = inferExecutorConfig(item);
     setEditingItem(item);
+    if (isTenant) {
+      setTenantForm({
+        name: item.name || "",
+        policyId: item.policyId || "",
+        methodId: item.methodId || "",
+        enabled: item.enabled !== false,
+      });
+      setDialogOpen(true);
+      return;
+    }
+    const cfg = inferExecutorConfig(item);
     setForm({
       name: item.name || "",
       enabled: item.enabled !== false,
@@ -281,6 +335,28 @@ export function AlertActionPage() {
   };
 
   const submit = () => {
+    if (isTenant) {
+      if (!tenantForm.name.trim()) {
+        toast.error("动作名称不能为空");
+        return;
+      }
+      if (!tenantForm.policyId || !tenantForm.methodId) {
+        toast.error("请选择触发策略和通知渠道");
+        return;
+      }
+      const payload = {
+        name: tenantForm.name.trim(),
+        enabled: tenantForm.enabled,
+        policyId: tenantForm.policyId,
+        methodId: tenantForm.methodId,
+      };
+      if (editingItem?.id) {
+        updateMut.mutate({ id: editingItem.id, payload });
+      } else {
+        createMut.mutate(payload);
+      }
+      return;
+    }
     if (!form.name.trim()) {
       toast.error("动作名称不能为空");
       return;
@@ -332,56 +408,82 @@ export function AlertActionPage() {
               onChange={(e) => setSearchQuery(e.target.value)}
             />
           </div>
-          <Select value={dimensionFilter} onValueChange={setDimensionFilter}>
-            <SelectTrigger className="w-40">
-              <SelectValue placeholder="筛选维度" />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value="all">全部维度</SelectItem>
-              {(Array.isArray(dimensions) ? dimensions : []).map((dim: any) => (
-                <SelectItem key={dim.id} value={String(dim.id)}>
-                  {dim.name}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
+          {!isTenant && (
+            <Select value={dimensionFilter} onValueChange={setDimensionFilter}>
+              <SelectTrigger className="w-40">
+                <SelectValue placeholder="筛选维度" />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="all">全部维度</SelectItem>
+                {(Array.isArray(dimensions) ? dimensions : []).map((dim: any) => (
+                  <SelectItem key={dim.id} value={String(dim.id)}>
+                    {dim.name}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          )}
           <Tooltip>
             <TooltipTrigger asChild>
-              <Button variant="outline" size="icon" onClick={() => refetch()}>
+              <Button
+                variant="outline"
+                size="icon"
+                onClick={() => {
+                  refetch();
+                  if (isTenant) refetchDeliveries();
+                }}
+              >
                 <RotateCw className="h-4 w-4" />
               </Button>
             </TooltipTrigger>
             <TooltipContent>刷新</TooltipContent>
           </Tooltip>
-          <Button onClick={openNew}>
-            <Plus className="mr-2 h-4 w-4" />
-            新建动作
-          </Button>
+          {editable && (
+            <Button onClick={openNew}>
+              <Plus className="mr-2 h-4 w-4" />
+              新建动作
+            </Button>
+          )}
         </div>
       </div>
 
-      <div className="flex-1">
+      <div className="flex-1 space-y-6">
         <Card className="overflow-hidden">
           <div className="overflow-x-auto">
-            <Table className="min-w-[1020px]">
+            <Table className={isTenant ? "" : "min-w-[1020px]"}>
               <TableHeader>
-                <TableRow>
-                  <TableHead className="w-[80px]">ID</TableHead>
-                  <TableHead>{t("common.name")}</TableHead>
-                  <TableHead>类型</TableHead>
-                  <TableHead>维度</TableHead>
-                  <TableHead>配置</TableHead>
-                  <TableHead>{t("common.status")}</TableHead>
-                  <TableHead className="text-right w-[160px]">
-                    {t("common.actions")}
-                  </TableHead>
-                </TableRow>
+                {isTenant ? (
+                  <TableRow>
+                    <TableHead className="w-[100px]">ID</TableHead>
+                    <TableHead>{t("common.name")}</TableHead>
+                    <TableHead>触发策略</TableHead>
+                    <TableHead>通知渠道</TableHead>
+                    <TableHead>{t("common.status")}</TableHead>
+                    {editable && (
+                      <TableHead className="text-right w-[120px]">
+                        {t("common.actions")}
+                      </TableHead>
+                    )}
+                  </TableRow>
+                ) : (
+                  <TableRow>
+                    <TableHead className="w-[80px]">ID</TableHead>
+                    <TableHead>{t("common.name")}</TableHead>
+                    <TableHead>类型</TableHead>
+                    <TableHead>维度</TableHead>
+                    <TableHead>配置</TableHead>
+                    <TableHead>{t("common.status")}</TableHead>
+                    <TableHead className="text-right w-[160px]">
+                      {t("common.actions")}
+                    </TableHead>
+                  </TableRow>
+                )}
               </TableHeader>
               <TableBody>
                 {isLoading ? (
                   <TableRow>
                     <TableCell
-                      colSpan={7}
+                      colSpan={isTenant ? (editable ? 6 : 5) : 7}
                       className="h-32 text-center text-muted-foreground"
                     >
                       <Loader2 className="mx-auto h-5 w-5 animate-spin" />
@@ -390,7 +492,7 @@ export function AlertActionPage() {
                 ) : executorActions.length === 0 ? (
                   <TableRow>
                     <TableCell
-                      colSpan={7}
+                      colSpan={isTenant ? (editable ? 6 : 5) : 7}
                       className="h-32 text-center text-muted-foreground"
                     >
                       {t("common.noData")}
@@ -398,6 +500,70 @@ export function AlertActionPage() {
                   </TableRow>
                 ) : (
                   pagedItems.map((item: any) => {
+                    if (isTenant) {
+                      const policy = (Array.isArray(tenantPolicies) ? tenantPolicies : []).find(
+                        (p: any) => p.id === item.policyId,
+                      );
+                      const method = (Array.isArray(tenantMethods) ? tenantMethods : []).find(
+                        (m: any) => m.id === item.methodId,
+                      );
+                      return (
+                        <TableRow key={item.id}>
+                          <TableCell className="font-mono text-xs text-muted-foreground">
+                            {item.id}
+                          </TableCell>
+                          <TableCell>
+                            <div className="flex items-center gap-2">
+                              <Wrench className="h-4 w-4 text-muted-foreground" />
+                              <span className="font-medium">{item.name}</span>
+                            </div>
+                          </TableCell>
+                          <TableCell>{policy?.name || item.policyId || "-"}</TableCell>
+                          <TableCell>
+                            {method
+                              ? `${method.name} · ${channelName(method.channel)}`
+                              : item.methodId || "-"}
+                          </TableCell>
+                          <TableCell>
+                            {item.enabled !== false ? (
+                              <Badge variant="secondary">启用</Badge>
+                            ) : (
+                              <Badge variant="secondary">停用</Badge>
+                            )}
+                          </TableCell>
+                          {editable && (
+                            <TableCell>
+                              <div className="flex justify-end items-center gap-1">
+                                <Switch
+                                  size="sm"
+                                  checked={item.enabled !== false}
+                                  disabled={updateMut.isPending}
+                                  onCheckedChange={(checked) =>
+                                    updateMut.mutate({
+                                      id: item.id,
+                                      payload: {
+                                        name: item.name,
+                                        enabled: !!checked,
+                                        policyId: item.policyId,
+                                        methodId: item.methodId,
+                                      },
+                                    })
+                                  }
+                                />
+                                <Button
+                                  variant="ghost"
+                                  size="icon"
+                                  className="text-muted-foreground hover:text-foreground"
+                                  onClick={() => openEdit(item)}
+                                >
+                                  <Pencil className="h-4 w-4" />
+                                </Button>
+                              </div>
+                            </TableCell>
+                          )}
+                        </TableRow>
+                      );
+                    }
                     const cfg = inferExecutorConfig(item);
                     return (
                       <TableRow key={item.id}>
@@ -478,10 +644,104 @@ export function AlertActionPage() {
           onPageChange={setPage}
           onPageSizeChange={setPageSize}
         />
+
+        {isTenant && (
+          <div className="space-y-3">
+            <h3 className="text-base font-semibold">通知投递记录</h3>
+            <Card className="overflow-hidden">
+              <div className="overflow-x-auto">
+                <Table>
+                  <TableHeader>
+                    <TableRow>
+                      <TableHead>通知</TableHead>
+                      <TableHead>渠道</TableHead>
+                      <TableHead>投递状态</TableHead>
+                      <TableHead>时间</TableHead>
+                    </TableRow>
+                  </TableHeader>
+                  <TableBody>
+                    {(Array.isArray(tenantDeliveries) ? tenantDeliveries : []).length === 0 ? (
+                      <TableRow>
+                        <TableCell colSpan={4} className="h-24 text-center text-muted-foreground">
+                          暂无投递记录
+                        </TableCell>
+                      </TableRow>
+                    ) : (
+                      (Array.isArray(tenantDeliveries) ? tenantDeliveries : []).map((d: any) => {
+                        const method = (Array.isArray(tenantMethods) ? tenantMethods : []).find(
+                          (m: any) => m.id === d.methodId,
+                        );
+                        const channel = d.channel || method?.channel || "inbox";
+                        const statusMap: Record<string, string> = {
+                          read: "已读",
+                          unread: "未读",
+                          pending: "待发送",
+                          sending: "发送中",
+                          retry: "等待重试",
+                          sent: "已发送",
+                          failed: "发送失败",
+                        };
+                        return (
+                          <TableRow key={d.id}>
+                            <TableCell>
+                              <div className="font-medium">{d.name}</div>
+                              {d.transition && (
+                                <div className="text-xs text-muted-foreground">
+                                  {d.transition === "recovered" ? "恢复" : "触发"}
+                                  {d.probeId ? ` · 探针 #${d.probeId}` : ""}
+                                </div>
+                              )}
+                            </TableCell>
+                            <TableCell>
+                              {method?.name || "—"} · {channelName(channel)}
+                            </TableCell>
+                            <TableCell>
+                              <div className="flex items-center gap-2">
+                                <Badge variant={d.status === "failed" ? "destructive" : "secondary"}>
+                                  {statusMap[d.status || ""] || d.status || "—"}
+                                </Badge>
+                                {canWrite && canMarkDeliveryRead(channel, d.status) && (
+                                  <Button
+                                    size="sm"
+                                    variant="outline"
+                                    disabled={markDeliveryReadMut.isPending}
+                                    onClick={() => markDeliveryReadMut.mutate(d.id)}
+                                  >
+                                    标记已读
+                                  </Button>
+                                )}
+                              </div>
+                              {channel !== "inbox" && (
+                                <div className="mt-1 text-xs text-muted-foreground">
+                                  已尝试 {d.attempts || 0} 次
+                                </div>
+                              )}
+                              {d.lastError && (
+                                <div className="mt-1 text-xs text-destructive">{d.lastError}</div>
+                              )}
+                            </TableCell>
+                            <TableCell className="text-sm text-muted-foreground">
+                              <div>{dayjs(d.deliveredAt || d.createdAt).format("YYYY-MM-DD HH:mm:ss")}</div>
+                              {d.status === "retry" && d.nextAttemptAt && (
+                                <div className="text-xs">
+                                  下次重试 {dayjs(d.nextAttemptAt).format("YYYY-MM-DD HH:mm:ss")}
+                                </div>
+                              )}
+                            </TableCell>
+                          </TableRow>
+                        );
+                      })
+                    )}
+                  </TableBody>
+                </Table>
+              </div>
+            </Card>
+          </div>
+        )}
       </div>
 
       <Dialog open={dialogOpen} onOpenChange={setDialogOpen}>
-        <DialogContent className="sm:max-w-[680px]">
+        <DialogContent className={isTenant ? "sm:max-w-[520px]" : "sm:max-w-[680px]"}>
           <DialogHeader>
             <DialogTitle>
               {editingItem ? "编辑告警动作" : "新建告警动作"}
@@ -489,7 +749,74 @@ export function AlertActionPage() {
             <DialogDescription>配置告警触发后的执行动作。</DialogDescription>
           </DialogHeader>
 
-          <div className="grid gap-4 py-2">
+          {isTenant ? (
+            <div className="grid gap-4 py-2">
+              <div className="grid gap-2">
+                <Label>动作名称</Label>
+                <Input
+                  maxLength={256}
+                  value={tenantForm.name}
+                  onChange={(e) =>
+                    setTenantForm((prev) => ({ ...prev, name: e.target.value }))
+                  }
+                />
+              </div>
+              <div className="grid gap-2">
+                <Label>触发策略</Label>
+                <Select
+                  value={tenantForm.policyId}
+                  onValueChange={(v) =>
+                    setTenantForm((prev) => ({ ...prev, policyId: v }))
+                  }
+                >
+                  <SelectTrigger>
+                    <SelectValue placeholder="请选择策略" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {(Array.isArray(tenantPolicies) ? tenantPolicies : []).map((p: any) => (
+                      <SelectItem key={p.id} value={p.id}>
+                        {p.name}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+              <div className="grid gap-2">
+                <Label>通知渠道</Label>
+                <Select
+                  value={tenantForm.methodId}
+                  onValueChange={(v) =>
+                    setTenantForm((prev) => ({ ...prev, methodId: v }))
+                  }
+                >
+                  <SelectTrigger>
+                    <SelectValue placeholder="请选择渠道" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {(Array.isArray(tenantMethods) ? tenantMethods : []).map((m: any) => (
+                      <SelectItem key={m.id} value={m.id}>
+                        {m.name} · {channelName(m.channel)}
+                        {m.enabled === false ? "（已停用）" : ""}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+                <p className="text-xs text-muted-foreground">
+                  同一策略可添加多个动作，分别投递到选定的渠道。
+                </p>
+              </div>
+              <div className="flex items-center justify-between rounded border p-3">
+                <Label>启用动作</Label>
+                <Switch
+                  checked={tenantForm.enabled}
+                  onCheckedChange={(checked) =>
+                    setTenantForm((prev) => ({ ...prev, enabled: !!checked }))
+                  }
+                />
+              </div>
+            </div>
+          ) : (
+            <div className="grid gap-4 py-2">
             <div className="grid gap-2">
               <Label>动作名称</Label>
               <Input
@@ -602,6 +929,7 @@ export function AlertActionPage() {
               </div>
             </div>
           </div>
+          )}
 
           <DialogFooter>
             <Button variant="outline" onClick={() => setDialogOpen(false)}>

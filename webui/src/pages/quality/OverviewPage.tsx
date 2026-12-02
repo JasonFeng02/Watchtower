@@ -1,9 +1,11 @@
 import { useTranslation } from "react-i18next";
 import { useQuery } from "@tanstack/react-query";
+import { Link } from "@tanstack/react-router";
 import { useMemo, useState } from "react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { apiGet } from "@/lib/api";
+import { useWorkspace } from "@/lib/workspace";
 import { getTaskTypeLabel, normalizeTaskType } from "@/lib/taskType";
 import {
   Activity,
@@ -30,33 +32,111 @@ import {
 export function OverviewPage() {
   const { t } = useTranslation();
   const { theme } = useThemeStore();
+  const { isTenant } = useWorkspace();
   const isDark = theme === "dark";
   const [topN, setTopN] = useState("all");
 
-  const { data: summary } = useQuery({
+  const { data: adminSummary } = useQuery({
     queryKey: ["overview", "summary"],
     queryFn: () => apiGet("/overview/summary"),
+    enabled: !isTenant,
     refetchInterval: 60 * 1000,
   });
 
   const { data: commandPanel, isLoading: commandLoading } = useQuery({
     queryKey: ["overview", "command"],
     queryFn: () => apiGet("/overview/command"),
+    enabled: !isTenant,
     refetchInterval: 60 * 1000,
     retry: false,
   });
 
-  const { data: activeAlerts = [] } = useQuery({
+  const { data: adminActiveAlerts = [] } = useQuery({
     queryKey: ["overview", "active-alerts"],
     queryFn: () => apiGet("/alerts/active"),
+    enabled: !isTenant,
     refetchInterval: 30 * 1000,
   });
 
   const { data: trends, isLoading: trendsLoading } = useQuery({
     queryKey: ["overview", "site-scoreboard", 12],
     queryFn: () => apiGet("/sites/profile/scoreboard", { hours: 12 }),
+    enabled: !isTenant,
     refetchInterval: 60 * 1000,
   });
+
+  const { data: tenantTasks = [] } = useQuery({
+    queryKey: ["tenant", "tasks"],
+    queryFn: () => apiGet<any[]>("/tenant/tasks"),
+    enabled: isTenant,
+    refetchInterval: 60 * 1000,
+  });
+
+  const { data: tenantProbes = [] } = useQuery({
+    queryKey: ["tenant", "probes"],
+    queryFn: () => apiGet<any[]>("/tenant/probes"),
+    enabled: isTenant,
+    refetchInterval: 60 * 1000,
+  });
+
+  const { data: tenantProfile } = useQuery({
+    queryKey: ["tenant", "profile"],
+    queryFn: () => apiGet<any>("/tenant/profile"),
+    enabled: isTenant,
+    refetchInterval: 60 * 1000,
+  });
+
+  const { data: tenantActiveAlerts = [] } = useQuery({
+    queryKey: ["tenant", "ops", "active-alerts"],
+    queryFn: () => apiGet<any[]>("/tenant/ops/active-alerts"),
+    enabled: isTenant,
+    refetchInterval: 30 * 1000,
+  });
+
+  const { data: tenantQuality, isLoading: tenantQualityLoading } = useQuery({
+    queryKey: ["tenant", "observability", "quality", "overview"],
+    queryFn: () =>
+      apiGet<any>("/tenant/observability/quality/overview", {
+        start: dayjs().subtract(24, "hour").toISOString(),
+        end: dayjs().toISOString(),
+      }),
+    enabled: isTenant,
+    refetchInterval: 60 * 1000,
+  });
+
+  const summary = useMemo(() => {
+    if (!isTenant) return adminSummary;
+    const probeList = Array.isArray(tenantProbes) ? tenantProbes : [];
+    const taskList = Array.isArray(tenantTasks) ? tenantTasks : [];
+    const alertList = Array.isArray(tenantActiveAlerts) ? tenantActiveAlerts : [];
+    const probeOnline = probeList.filter((p: any) => p?.online).length;
+    const probeTotal = probeList.length;
+    const probeOffline = Math.max(0, probeTotal - probeOnline);
+    const taskTypes: Record<string, number> = {};
+    taskList.forEach((task: any) => {
+      const tt = normalizeTaskType(task?.taskType);
+      if (tt) taskTypes[tt] = (taskTypes[tt] || 0) + 1;
+    });
+    const successRate = tenantQuality?.summary?.successRate;
+    const score =
+      typeof successRate === "number"
+        ? Math.round(successRate)
+        : probeTotal > 0
+          ? Math.round((probeOnline / probeTotal) * 100)
+          : 0;
+    return {
+      totalProbes: probeTotal,
+      totalTasks: taskList.length,
+      totalAlerts: alertList.length,
+      score,
+      probeOnline,
+      probeOffline,
+      probeTotal,
+      taskTypes,
+    };
+  }, [adminSummary, isTenant, tenantActiveAlerts, tenantProbes, tenantQuality, tenantTasks]);
+
+  const activeAlerts = isTenant ? tenantActiveAlerts : adminActiveAlerts;
 
   const trendItems = Array.isArray((trends as any)?.items)
     ? (trends as any).items
@@ -166,7 +246,91 @@ export function OverviewPage() {
     }, 0);
   };
 
-  const command = (commandPanel as any) || {};
+  const tenantTrend = Array.isArray(tenantQuality?.trend) ? tenantQuality.trend : [];
+  const tenantTrendOption = {
+    ...baseChartOption(),
+    tooltip: {
+      ...baseChartOption().tooltip,
+      trigger: "axis",
+    },
+    legend: {
+      data: ["成功率 (%)", "测量次数"],
+      top: 0,
+      textStyle: { color: echartsTheme.mutedForeground },
+    },
+    grid: {
+      left: "3%",
+      right: "4%",
+      top: "16%",
+      bottom: "12%",
+      containLabel: true,
+    },
+    xAxis: {
+      type: "time",
+      axisLabel: { color: echartsTheme.mutedForeground, hideOverlap: true },
+      axisLine: { lineStyle: { color: echartsTheme.border } },
+    },
+    yAxis: [
+      {
+        type: "value",
+        name: "成功率 (%)",
+        min: 0,
+        max: 100,
+        axisLabel: { color: echartsTheme.mutedForeground },
+        splitLine: { lineStyle: { color: echartsTheme.border } },
+      },
+      {
+        type: "value",
+        name: "测量次数",
+        minInterval: 1,
+        axisLabel: { color: echartsTheme.mutedForeground },
+        splitLine: { show: false },
+      },
+    ],
+    series: [
+      {
+        name: "测量次数",
+        type: "bar",
+        yAxisIndex: 1,
+        itemStyle: { color: "#93c5fd" },
+        data: tenantTrend.map((p: any) => [p.bucket * 1000, p.sampleCount]),
+      },
+      {
+        name: "成功率 (%)",
+        type: "line",
+        smooth: true,
+        symbol: "none",
+        itemStyle: { color: "#059669" },
+        lineStyle: { width: 2 },
+        data: tenantTrend.map((p: any) => [p.bucket * 1000, p.successRate]),
+      },
+    ],
+  };
+
+  const command = useMemo(() => {
+    if (!isTenant) return (commandPanel as any) || {};
+    const probeList = Array.isArray(tenantProbes) ? tenantProbes : [];
+    const taskList = Array.isArray(tenantTasks) ? tenantTasks : [];
+    const probeOnline = probeList.filter((p: any) => p?.online).length;
+    const probeTotal = probeList.length;
+    const enabledTasks = taskList.filter((task: any) => task?.enabled !== false).length;
+    const successRate = Number(tenantQuality?.summary?.successRate || 0);
+    const alertList = Array.isArray(tenantActiveAlerts) ? tenantActiveAlerts : [];
+    return {
+      overallStatus: alertList.length > 0 ? "warning" : "healthy",
+      score: summary?.score || 0,
+      probes: {
+        online: probeOnline,
+        total: probeTotal,
+        onlineRate: probeTotal > 0 ? (probeOnline / probeTotal) * 100 : 0,
+      },
+      tasks: {
+        successRate,
+        enabled: enabledTasks,
+        total: taskList.length,
+      },
+    };
+  }, [commandPanel, isTenant, summary?.score, tenantActiveAlerts, tenantProbes, tenantQuality, tenantTasks]);
   const commandStatus = String(command?.overallStatus || "");
   const commandScore = Number(command?.score || 0);
   const commandDiagnostics = Array.isArray(command?.diagnostics)
@@ -193,7 +357,7 @@ export function OverviewPage() {
             <ShieldCheck className="h-4 w-4" />
             运行态指挥面板
           </h3>
-          {commandLoading ? (
+          {(!isTenant && commandLoading) || (isTenant && tenantQualityLoading) ? (
             <Badge variant="outline">加载中</Badge>
           ) : (
             <div className="flex flex-wrap items-center gap-2">
@@ -211,32 +375,60 @@ export function OverviewPage() {
           )}
         </div>
         <div className="grid gap-4 lg:grid-cols-4">
-          {[
-            {
-              label: "探针在线率",
-              value: `${Number(command?.probes?.onlineRate || 0).toFixed(1)}%`,
-              sub: `${command?.probes?.online || 0}/${command?.probes?.total || 0} 在线`,
-              icon: Activity,
-            },
-            {
-              label: "任务 24h 成功率",
-              value: `${Number(command?.tasks?.successRate || 0).toFixed(1)}%`,
-              sub: `${command?.tasks?.enabled || 0} 启用 / 共 ${command?.tasks?.total || 0}`,
-              icon: ClipboardList,
-            },
-            {
-              label: "SLO 预算",
-              value: `${command?.slo?.exhausted || 0} 耗尽`,
-              sub: `${command?.slo?.warning || 0} 预警 / ${command?.slo?.enabled || 0} 启用`,
-              icon: AlertTriangle,
-            },
-            {
-              label: "数据链路",
-              value: command?.dataPlane?.status || "-",
-              sub: command?.dataPlane?.diagnosticsState || "system diagnostics",
-              icon: Database,
-            },
-          ].map((item) => {
+          {(isTenant
+            ? [
+                {
+                  label: "探针在线率",
+                  value: `${Number(command?.probes?.onlineRate || 0).toFixed(1)}%`,
+                  sub: `${command?.probes?.online || 0}/${command?.probes?.total || 0} 在线`,
+                  icon: Activity,
+                },
+                {
+                  label: "任务 24h 成功率",
+                  value: `${Number(command?.tasks?.successRate || 0).toFixed(1)}%`,
+                  sub: `${command?.tasks?.enabled || 0} 启用 / 共 ${command?.tasks?.total || 0}`,
+                  icon: ClipboardList,
+                },
+                {
+                  label: "任务配额",
+                  value: `${tenantProfile?.usedTasks ?? command?.tasks?.total ?? 0} / ${tenantProfile?.limits?.maxTasks ?? "-"}`,
+                  sub: `单任务探针上限 ${tenantProfile?.limits?.maxBoundProbesPerTask ?? "-"}`,
+                  icon: Database,
+                },
+                {
+                  label: "活跃告警",
+                  value: `${Array.isArray(activeAlerts) ? activeAlerts.length : 0}`,
+                  sub: tenantProfile?.name || "当前租户",
+                  icon: AlertTriangle,
+                },
+              ]
+            : [
+                {
+                  label: "探针在线率",
+                  value: `${Number(command?.probes?.onlineRate || 0).toFixed(1)}%`,
+                  sub: `${command?.probes?.online || 0}/${command?.probes?.total || 0} 在线`,
+                  icon: Activity,
+                },
+                {
+                  label: "任务 24h 成功率",
+                  value: `${Number(command?.tasks?.successRate || 0).toFixed(1)}%`,
+                  sub: `${command?.tasks?.enabled || 0} 启用 / 共 ${command?.tasks?.total || 0}`,
+                  icon: ClipboardList,
+                },
+                {
+                  label: "SLO 预算",
+                  value: `${command?.slo?.exhausted || 0} 耗尽`,
+                  sub: `${command?.slo?.warning || 0} 预警 / ${command?.slo?.enabled || 0} 启用`,
+                  icon: AlertTriangle,
+                },
+                {
+                  label: "数据链路",
+                  value: command?.dataPlane?.status || "-",
+                  sub: command?.dataPlane?.diagnosticsState || "system diagnostics",
+                  icon: Database,
+                },
+              ]
+          ).map((item) => {
             const Icon = item.icon;
             return (
               <div key={item.label} className="rounded-lg border p-4">
@@ -251,49 +443,53 @@ export function OverviewPage() {
               </div>
             );
           })}
-          <div className="rounded-lg border p-4 lg:col-span-2">
-            <div className="mb-3 flex items-center gap-2 text-sm font-medium">
-              <Network className="h-4 w-4" />
-              拓扑影响
-            </div>
-            <div className="space-y-2">
-              {topologyImpacts.length === 0 ? (
-                <div className="text-sm text-muted-foreground">暂无高影响节点</div>
-              ) : (
-                topologyImpacts.slice(0, 4).map((item: any) => (
-                  <div key={`${item.type}-${item.id}-${item.label}`} className="flex items-center justify-between gap-3 text-sm">
-                    <span className="min-w-0 truncate">{item.label || `${item.type}#${item.id}`}</span>
-                    <Badge variant="outline">{item.alertCount || 0} 条告警</Badge>
-                  </div>
-                ))
-              )}
-            </div>
-          </div>
-          <div className="rounded-lg border p-4 lg:col-span-2">
-            <div className="mb-3 flex items-center gap-2 text-sm font-medium">
-              <AlertTriangle className="h-4 w-4" />
-              容量与诊断
-            </div>
-            <div className="space-y-2">
-              {capacityRisks.length === 0 && commandDiagnostics.length === 0 ? (
-                <div className="text-sm text-muted-foreground">暂无容量风险或诊断建议</div>
-              ) : (
-                <>
-                  {capacityRisks.slice(0, 3).map((risk: any, idx: number) => (
-                    <div key={`risk-${idx}`} className="text-sm">
-                      <span className="font-medium">{risk.title || risk.status || "risk"}</span>
-                      <span className="text-muted-foreground"> - {risk.message || risk.reason || "-"}</span>
-                    </div>
-                  ))}
-                  {commandDiagnostics.slice(0, 3).map((item: any, idx: number) => (
-                    <a key={`diag-${idx}`} className="block text-sm text-primary" href={item.url || "/diagnostics"}>
-                      {item.label || "诊断链接"}
-                    </a>
-                  ))}
-                </>
-              )}
-            </div>
-          </div>
+          {!isTenant && (
+            <>
+              <div className="rounded-lg border p-4 lg:col-span-2">
+                <div className="mb-3 flex items-center gap-2 text-sm font-medium">
+                  <Network className="h-4 w-4" />
+                  拓扑影响
+                </div>
+                <div className="space-y-2">
+                  {topologyImpacts.length === 0 ? (
+                    <div className="text-sm text-muted-foreground">暂无高影响节点</div>
+                  ) : (
+                    topologyImpacts.slice(0, 4).map((item: any) => (
+                      <div key={`${item.type}-${item.id}-${item.label}`} className="flex items-center justify-between gap-3 text-sm">
+                        <span className="min-w-0 truncate">{item.label || `${item.type}#${item.id}`}</span>
+                        <Badge variant="outline">{item.alertCount || 0} 条告警</Badge>
+                      </div>
+                    ))
+                  )}
+                </div>
+              </div>
+              <div className="rounded-lg border p-4 lg:col-span-2">
+                <div className="mb-3 flex items-center gap-2 text-sm font-medium">
+                  <AlertTriangle className="h-4 w-4" />
+                  容量与诊断
+                </div>
+                <div className="space-y-2">
+                  {capacityRisks.length === 0 && commandDiagnostics.length === 0 ? (
+                    <div className="text-sm text-muted-foreground">暂无容量风险或诊断建议</div>
+                  ) : (
+                    <>
+                      {capacityRisks.slice(0, 3).map((risk: any, idx: number) => (
+                        <div key={`risk-${idx}`} className="text-sm">
+                          <span className="font-medium">{risk.title || risk.status || "risk"}</span>
+                          <span className="text-muted-foreground"> - {risk.message || risk.reason || "-"}</span>
+                        </div>
+                      ))}
+                      {commandDiagnostics.slice(0, 3).map((item: any, idx: number) => (
+                        <a key={`diag-${idx}`} className="block text-sm text-primary" href={item.url || "/diagnostics"}>
+                          {item.label || "诊断链接"}
+                        </a>
+                      ))}
+                    </>
+                  )}
+                </div>
+              </div>
+            </>
+          )}
         </div>
       </section>
 
@@ -345,14 +541,17 @@ export function OverviewPage() {
                 <div className="text-sm text-muted-foreground">
                   {activeAlerts
                     .slice(0, 3)
-                    .map((item: any) => item.alertRule || item.taskName || item.measurement)
+                    .map((item: any) => item.alertRule || item.taskName || item.name || item.measurement)
                     .join(" / ")}
                 </div>
               </div>
             </div>
-            <a className="text-sm font-medium text-primary" href="/alert-active">
+            <Link
+              className="text-sm font-medium text-primary"
+              to={isTenant ? "/tenant/alert-active" : "/alert-active"}
+            >
               查看活跃告警
-            </a>
+            </Link>
           </div>
         </Card>
       )}
@@ -453,28 +652,42 @@ export function OverviewPage() {
       <Card>
         <CardHeader className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
           <CardTitle className="text-lg font-medium">
-            {t("overview.healthTrend")}
+            {isTenant ? "24h 质量趋势" : t("overview.healthTrend")}
           </CardTitle>
-          <div className="w-[220px]">
-            <Select value={topN} onValueChange={setTopN}>
-              <SelectTrigger>
-                <SelectValue placeholder={t("overview.lowScoreFilter")} />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="all">{t("overview.lowScoreAll")}</SelectItem>
-                <SelectItem value="5">{t("overview.lowScoreTop", { n: 5 })}</SelectItem>
-                <SelectItem value="10">{t("overview.lowScoreTop", { n: 10 })}</SelectItem>
-                <SelectItem value="20">{t("overview.lowScoreTop", { n: 20 })}</SelectItem>
-              </SelectContent>
-            </Select>
-          </div>
+          {!isTenant && (
+            <div className="w-[220px]">
+              <Select value={topN} onValueChange={setTopN}>
+                <SelectTrigger>
+                  <SelectValue placeholder={t("overview.lowScoreFilter")} />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="all">{t("overview.lowScoreAll")}</SelectItem>
+                  <SelectItem value="5">{t("overview.lowScoreTop", { n: 5 })}</SelectItem>
+                  <SelectItem value="10">{t("overview.lowScoreTop", { n: 10 })}</SelectItem>
+                  <SelectItem value="20">{t("overview.lowScoreTop", { n: 20 })}</SelectItem>
+                </SelectContent>
+              </Select>
+            </div>
+          )}
         </CardHeader>
         <CardContent>
-          {trendsLoading ? (
+          {(isTenant ? tenantQualityLoading : trendsLoading) ? (
             <div className="h-[350px] flex items-center justify-center text-sm text-muted-foreground">
               <Loader2 className="h-5 w-5 mr-2 animate-spin" />
               Loading...
             </div>
+          ) : isTenant ? (
+            tenantTrend.length === 0 ? (
+              <div className="h-[350px] flex items-center justify-center text-sm text-muted-foreground">
+                {t("overview.noTrendData")}
+              </div>
+            ) : (
+              <PerformanceECharts
+                option={tenantTrendOption}
+                style={{ height: "350px", width: "100%" }}
+                theme={isDark ? "dark" : ""}
+              />
+            )
           ) : timeline.length === 0 ? (
             <div className="h-[350px] flex items-center justify-center text-sm text-muted-foreground">
               {t("overview.noTrendData")}
