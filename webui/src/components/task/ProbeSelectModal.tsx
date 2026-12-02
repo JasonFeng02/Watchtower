@@ -13,7 +13,6 @@ import { ScrollArea } from "@/components/ui/scroll-area";
 import { Checkbox } from "@/components/ui/checkbox";
 import { apiGet, apiPost, api } from "@/lib/api";
 import { useWorkspace } from "@/lib/workspace";
-import { normalizeTaskType } from "@/lib/taskType";
 import type { TenantTaskOptions } from "@/lib/tenantQuota";
 import { Search, Loader2 } from "lucide-react";
 import { toast } from "sonner";
@@ -82,14 +81,7 @@ export function ProbeSelectModal({ taskId, onClose }: ProbeSelectModalProps) {
 
   const isProbeSelectable = (probe: any) => {
     if (!isTenant) return true;
-    if (probe?.available === false) return false;
-    if (
-      normalizeTaskType(currentTenantTask?.taskType) === "websocket" &&
-      !probe?.capabilities?.includes("websocket")
-    ) {
-      return false;
-    }
-    return true;
+    return probe?.available !== false;
   };
 
   // Init selection
@@ -188,6 +180,7 @@ export function ProbeSelectModal({ taskId, onClose }: ProbeSelectModalProps) {
       toast.success("探针关联已更新");
       if (isTenant) {
         qc.invalidateQueries({ queryKey: ["tasks"] });
+        qc.invalidateQueries({ queryKey: ["probes", "tenant"] });
       } else {
         qc.invalidateQueries({ queryKey: ["probe-tasks"] });
       }
@@ -323,6 +316,11 @@ export function ProbeSelectModal({ taskId, onClose }: ProbeSelectModalProps) {
                               {!selectable && (
                                 <Badge variant="secondary" className="text-[10px]">
                                   不可用
+                                </Badge>
+                              )}
+                              {isTenant && selectable && probe?.executable === false && (
+                                <Badge variant="outline" className="text-[10px]">
+                                  需升级探针执行
                                 </Badge>
                               )}
                             </div>

@@ -77,6 +77,7 @@ export function ActiveAlertsPage() {
     onSuccess: () => {
       toast.success("告警状态已更新");
       qc.invalidateQueries({ queryKey: ["alerts-active"] });
+      qc.invalidateQueries({ queryKey: ["alerts"] });
     },
     onError: (err: any) => toast.error(err?.message || "状态更新失败"),
   });
@@ -194,14 +195,14 @@ export function ActiveAlertsPage() {
                             确认
                           </Button>
                         )}
-                        {!isTenant && (
+                        {(!isTenant || row.status !== "recovered") && (
                           <Button
                             size="sm"
                             disabled={updateStatus.isPending}
                             onClick={() =>
                               updateStatus.mutate({
                                 id: row.id,
-                                status: "resolved",
+                                status: isTenant ? "recovered" : "resolved",
                               })
                             }
                           >

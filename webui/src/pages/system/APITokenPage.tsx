@@ -79,7 +79,8 @@ export function APITokenPage() {
   });
 
   const deleteMut = useMutation({
-    mutationFn: (id: number) => apiDelete(`/api-tokens/${id}`),
+    mutationFn: (id: number) =>
+      apiDelete(isTenant ? `/tenant/api-tokens/${id}` : `/api-tokens/${id}`),
     onSuccess: () => {
       toast.success("Token 已删除");
       qc.invalidateQueries({ queryKey: ["api-tokens"] });
@@ -180,14 +181,13 @@ export function APITokenPage() {
                     <div className="flex justify-end gap-1">
                       {editable && !item.revokedAt && item.active !== false ? (
                         <Button variant="outline" size="sm" onClick={() => revokeMut.mutate(item.id)}>吊销</Button>
-                      ) : isTenant ? (
-                        <span className="text-muted-foreground">-</span>
                       ) : null}
-                      {!isTenant && (
+                      {editable && (
                         <Button variant="ghost" size="icon" className="hover:text-destructive" onClick={() => deleteMut.mutate(item.id)}>
                           <Trash2 className="h-4 w-4" />
                         </Button>
                       )}
+                      {!editable && <span className="text-muted-foreground">-</span>}
                     </div>
                   </TableCell>
                 </TableRow>

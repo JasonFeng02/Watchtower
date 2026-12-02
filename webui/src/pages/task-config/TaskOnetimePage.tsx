@@ -11,7 +11,6 @@ import {
   Bug,
   Zap,
   Network,
-  Eye,
   Link,
   Edit,
   Trash2,
@@ -27,7 +26,6 @@ import {
 import { ProbeSelectModal } from "@/components/task/ProbeSelectModal";
 import { DimensionSelectModal } from "@/components/task/DimensionSelectModal";
 import { DispatchHistoryModal } from "@/components/task/DispatchHistoryModal";
-import { ProbeChoices, type TenantProbe } from "@/components/task/ProbeChoices";
 import {
   Tooltip,
   TooltipContent,
@@ -79,7 +77,7 @@ import { Textarea } from "@/components/ui/textarea";
 
 import dayjs from "dayjs";
 import { apiGet, apiPost, apiPut, apiDelete, createIdempotentSubmit } from "@/lib/api";
-import { bindTaskToTenantCatalog } from "@/lib/tenantCatalog";
+import { bindTaskToTenantCatalog, syncTaskTenantCatalog } from "@/lib/tenantCatalog";
 import { useWorkspace } from "@/lib/workspace";
 import type { TenantTaskOptions } from "@/lib/tenantQuota";
 import { toast } from "sonner";
@@ -211,7 +209,6 @@ export function TaskOnetimePage() {
   });
   const [formParams, setFormParams] = useState<any>(defaultParams.ping);
   const [formDimensionIds, setFormDimensionIds] = useState<number[]>([]);
-  const [dispatchProbeIds, setDispatchProbeIds] = useState<number[]>([]);
   const [submitIntent] = useState(createIdempotentSubmit);
   const [dispatchIntent] = useState(createIdempotentSubmit);
 
@@ -233,8 +230,9 @@ export function TaskOnetimePage() {
   });
 
   const { data: probes } = useQuery({
-    queryKey: ["probes", isTenant ? "tenant" : "admin"],
-    queryFn: () => apiGet(isTenant ? "/tenant/probes" : "/prober"),
+    queryKey: ["probes", "admin"],
+    queryFn: () => apiGet("/prober"),
+    enabled: !isTenant,
   });
   const { data: dimensions = [] } = useQuery({
     queryKey: ["dimensions", isTenant ? "tenant" : "admin"],
@@ -427,24 +425,50 @@ export function TaskOnetimePage() {
   });
 
   const updateMutation = useMutation({
-    mutationFn: (data: any) => apiPut(`/tasks/${data.id}`, data),
+    mutationFn: async ({ id, dimensionIds, ...data }: any) => {
+      if (!isTenant) {
+        return apiPut(`/tasks/${id}`, {
+          ...data,
+          ...(dimensionIds !== undefined ? { dimensionIds } : {}),
+        });
+      }
+      const payload: Record<string, unknown> = {};
+      if (data.name !== undefined) payload.name = String(data.name).trim();
+      if (data.desc !== undefined) payload.desc = String(data.desc || "").trim();
+      if (data.enabled !== undefined) payload.enabled = !!data.enabled;
+      if (data.params !== undefined) payload.params = data.params;
+      const updated = await apiPut(`/tenant/tasks/${id}`, payload);
+      if (Array.isArray(dimensionIds)) {
+        await syncTaskTenantCatalog("dimensions", dimensions, dimensionIds, id);
+      }
+      return updated;
+    },
     onSuccess: () => {
       toast.success("Task updated");
+      setIsNewModalOpen(false);
       setEditTaskId(null);
       queryClient.invalidateQueries({ queryKey: ["tasks"] });
       queryClient.invalidateQueries({ queryKey: ["task-dimensions"] });
       queryClient.invalidateQueries({ queryKey: ["dimensions"] });
+      if (isTenant) {
+        queryClient.invalidateQueries({ queryKey: ["tenant", "task-options"] });
+      }
     },
     onError: (err: any) => toast.error(`Failed: ${err.message}`),
   });
 
   const deleteMutation = useMutation({
-    mutationFn: (id: number) => apiDelete(`/tasks/${id}`),
+    mutationFn: (id: number) =>
+      apiDelete(isTenant ? `/tenant/tasks/${id}` : `/tasks/${id}`),
     onSuccess: (_res, id) => {
       toast.success("Task deleted");
       queryClient.invalidateQueries({ queryKey: ["tasks"] });
       queryClient.invalidateQueries({ queryKey: ["task-dimensions"] });
       queryClient.invalidateQueries({ queryKey: ["dimensions"] });
+      if (isTenant) {
+        queryClient.invalidateQueries({ queryKey: ["status-pages"] });
+        queryClient.invalidateQueries({ queryKey: ["tenant", "task-options"] });
+      }
       setDeleteTaskTarget(null);
       setSelectedTaskIds((prev) => prev.filter((taskId) => taskId !== id));
     },
@@ -453,12 +477,20 @@ export function TaskOnetimePage() {
 
   const batchDeleteMutation = useMutation({
     mutationFn: (ids: number[]) =>
-      Promise.all(ids.map((id) => apiDelete(`/tasks/${id}`))),
+      Promise.all(
+        ids.map((id) =>
+          apiDelete(isTenant ? `/tenant/tasks/${id}` : `/tasks/${id}`),
+        ),
+      ),
     onSuccess: (_res, ids) => {
       toast.success(`已删除 ${ids.length} 个任务`);
       queryClient.invalidateQueries({ queryKey: ["tasks"] });
       queryClient.invalidateQueries({ queryKey: ["task-dimensions"] });
       queryClient.invalidateQueries({ queryKey: ["dimensions"] });
+      if (isTenant) {
+        queryClient.invalidateQueries({ queryKey: ["status-pages"] });
+        queryClient.invalidateQueries({ queryKey: ["tenant", "task-options"] });
+      }
       setBatchDeleteOpen(false);
       setSelectedTaskIds((prev) => prev.filter((id) => !ids.includes(id)));
     },
@@ -527,12 +559,11 @@ export function TaskOnetimePage() {
     setEditTaskId(taskId);
   };
 
-  const tenantProbeList: TenantProbe[] = Array.isArray(probes) ? probes : [];
-
   const handleNextStep = () => {
     const errs: string[] = [];
     if (!formData.name) errs.push("请输入任务名称");
     if (
+      !editTaskId &&
       isTenant &&
       tenantOptions &&
       tenantOptions.usedTasks >= tenantOptions.limits.maxTasks
@@ -560,7 +591,7 @@ export function TaskOnetimePage() {
     }
 
     if (isTenant) {
-      createMutation.mutate({
+      const payload = {
         name: String(formData.name || "").trim(),
         desc: String(formData.desc || "").trim(),
         taskType: formData.taskType,
@@ -569,7 +600,13 @@ export function TaskOnetimePage() {
         enabled: formData.enabled,
         params: normalizeTaskParams(formData.taskType, formParams),
         dimensionIds: formDimensionIds,
-      });
+      };
+      if (editTaskId) {
+        const { taskType: _tt, mode: _m, cron: _c, ...updatePayload } = payload;
+        updateMutation.mutate({ id: editTaskId, ...updatePayload });
+      } else {
+        createMutation.mutate(payload);
+      }
       return;
     }
 
@@ -589,8 +626,6 @@ export function TaskOnetimePage() {
   // bindMutation and handleOpenProbeSelect removed - now using ProbeSelectModal shared component
 
   const handleOpenDispatchConfirm = (taskId: number) => {
-    const targetTask = rawTasks?.find((t: any) => t.id === taskId);
-    setDispatchProbeIds(Array.isArray(targetTask?.probeIds) ? targetTask.probeIds : []);
     setDispatchConfirmTaskId(taskId);
     setDispatchKey(null);
   };
@@ -599,21 +634,16 @@ export function TaskOnetimePage() {
     if (!dispatchConfirmTaskId) return;
     if (isTenant) {
       const targetTask = rawTasks?.find((t: any) => t.id === dispatchConfirmTaskId);
-      const avail = tenantProbeList.filter(
-        (p) =>
-          normalizeTaskType(targetTask?.taskType) !== "websocket" ||
-          p.capabilities?.includes("websocket"),
-      );
-      const ids = dispatchProbeIds.filter((id) =>
-        avail.some((p) => p.id === id && p.available !== false),
-      );
-      if (!ids.length) {
-        toast.error("请选择至少一个可用探针");
+      const targetProbes = Array.isArray(targetTask?.probeIds)
+        ? targetTask.probeIds
+        : [];
+      if (targetProbes.length === 0) {
+        toast.error("请先为该任务关联探针");
         return;
       }
       dispatchMutation.mutate({
         taskId: dispatchConfirmTaskId,
-        probeIds: ids,
+        probeIds: targetProbes,
       });
       return;
     }
@@ -642,14 +672,10 @@ export function TaskOnetimePage() {
       }
       return;
     }
-    if (isTenant) {
-      navigate({ to: `${routePrefix}${targetPath}` as any });
-      return;
-    }
     const end = dayjs();
     const start = end.subtract(3, "hour");
     navigate({
-      to: targetPath as string,
+      to: `${routePrefix}${targetPath}` as string,
       search: {
         task_id: taskId.toString(),
         startTime: start.format("YYYY-MM-DD HH:mm:ss"),
@@ -836,7 +862,7 @@ export function TaskOnetimePage() {
             </TooltipProvider>
           )}
 
-          {!isTenant && (
+          {editable && (
             <Button
               variant="destructive"
               size="icon"
@@ -864,7 +890,7 @@ export function TaskOnetimePage() {
           <Table>
             <TableHeader>
               <TableRow>
-                {!isTenant && (
+                {editable && (
                   <TableHead className="w-[48px]">
                     <Checkbox
                       checked={
@@ -895,7 +921,7 @@ export function TaskOnetimePage() {
                 </TableHead>
                 <TableHead>拨测地址</TableHead>
                 <TableHead className="w-[120px] text-center ">
-                  {isTenant ? "创建时间" : "更新时间"}
+                  更新时间
                 </TableHead>
                 <TableHead className="w-[220px] pr-6 text-right ">
                   操作
@@ -905,20 +931,20 @@ export function TaskOnetimePage() {
             <TableBody>
               {isLoading ? (
                 <TableRow>
-                  <TableCell colSpan={isTenant ? 9 : 10} className="text-center py-8">
+                  <TableCell colSpan={editable ? 10 : 9} className="text-center py-8">
                     <Loader2 className="h-6 w-6 animate-spin mx-auto" />
                   </TableCell>
                 </TableRow>
               ) : displayTasks.length === 0 ? (
                 <TableRow>
-                  <TableCell colSpan={isTenant ? 9 : 10} className="text-center py-8">
+                  <TableCell colSpan={editable ? 10 : 9} className="text-center py-8">
                     暂无数据
                   </TableCell>
                 </TableRow>
               ) : (
                 pagedTasks.map((task: any) => (
                   <TableRow key={task.id}>
-                    {!isTenant && (
+                    {editable && (
                       <TableCell>
                         <Checkbox
                           checked={selectedTaskIdSet.has(Number(task.id))}
@@ -1025,10 +1051,7 @@ export function TaskOnetimePage() {
                           className="h-8 w-8 p-0"
                           disabled={
                             isTenant &&
-                            (!task.enabled ||
-                              task.status === "quota_exceeded" ||
-                              !tenantProbeList.length ||
-                              !tenantOptions)
+                            (!task.enabled || task.status === "quota_exceeded")
                           }
                           onClick={() => handleOpenDispatchConfirm(task.id)}
                         >
@@ -1052,27 +1075,6 @@ export function TaskOnetimePage() {
                     <TableCell className="text-right pr-6">
                       <div className="flex justify-end items-center gap-1.5">
                         <TooltipProvider>
-                          {isTenant && (
-                            <Tooltip>
-                              <TooltipTrigger asChild>
-                                <Button
-                                  variant="ghost"
-                                  size="icon"
-                                  className="h-8 w-8 hover:bg-muted hover:text-foreground"
-                                  onClick={() =>
-                                    navigate({
-                                      to: `${routePrefix}/task-detail` as any,
-                                      search: { id: task.id } as any,
-                                    })
-                                  }
-                                >
-                                  <Eye className="w-4 h-4" />
-                                </Button>
-                              </TooltipTrigger>
-                              <TooltipContent>运行详情</TooltipContent>
-                            </Tooltip>
-                          )}
-
                           <Tooltip>
                             <TooltipTrigger asChild>
                               <Button
@@ -1083,10 +1085,10 @@ export function TaskOnetimePage() {
                                   handleNavigateToLogs(task.taskType, task.id)
                                 }
                               >
-                                {isTenant ? <FileText className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                                <FileText className="w-4 h-4" />
                               </Button>
                             </TooltipTrigger>
-                            <TooltipContent>{isTenant ? "执行日志" : "查看详情"}</TooltipContent>
+                            <TooltipContent>日志</TooltipContent>
                           </Tooltip>
 
                           <Tooltip>
@@ -1103,7 +1105,7 @@ export function TaskOnetimePage() {
                             <TooltipContent>下发记录</TooltipContent>
                           </Tooltip>
 
-                          {!isTenant && (
+                          {editable && (
                             <>
                               <Tooltip>
                                 <TooltipTrigger asChild>
@@ -1125,7 +1127,11 @@ export function TaskOnetimePage() {
                                 checked={task.enabled}
                                 className="scale-75 data-[state=checked]:bg-primary"
                                 onCheckedChange={(val) => {
-                                  updateMutation.mutate({ ...task, enabled: val });
+                                  updateMutation.mutate(
+                                    isTenant
+                                      ? { id: task.id, enabled: val }
+                                      : { ...task, enabled: val },
+                                  );
                                 }}
                               />
 
@@ -1384,44 +1390,24 @@ export function TaskOnetimePage() {
           </DialogHeader>
 
           <div className="py-4">
-            {isTenant && dispatchConfirmTaskId !== null ? (
-              (() => {
-                const targetTask = rawTasks?.find((t: any) => t.id === dispatchConfirmTaskId);
-                const avail = tenantProbeList.filter(
-                  (p) =>
-                    normalizeTaskType(targetTask?.taskType) !== "websocket" ||
-                    p.capabilities?.includes("websocket"),
-                );
-                const ids = dispatchProbeIds.filter((id) =>
-                  avail.some((p) => p.id === id && p.available !== false),
-                );
-                const limit = tenantOptions?.limits.maxBoundProbesPerTask;
-                return (
-                  <div className="space-y-4">
-                    <ProbeChoices
-                      probes={avail}
-                      selected={ids}
-                      limit={limit}
-                      onChange={setDispatchProbeIds}
-                    />
-                    {limit !== undefined && ids.length > limit && (
-                      <p className="text-sm text-destructive">
-                        请将本次下发的探针减少至 {limit} 个以内。
-                      </p>
-                    )}
-                  </div>
-                );
-              })()
-            ) : !dispatchKey ? (
+            {!dispatchKey ? (
               <div className="text-center py-8 space-y-4">
                 <Zap className="h-12 w-12 mx-auto text-primary fill-current" />
                 <p>确认要立即对已关联的探针下发拨测任务吗？</p>
                 <div className="text-sm">
                   任务将下发至{" "}
-                  {probes?.filter((p: any) =>
-                    p.taskIds?.includes(dispatchConfirmTaskId),
-                  )?.length || 0}{" "}
-                  个在线探针。
+                  {isTenant
+                    ? Array.isArray(
+                        rawTasks?.find((t: any) => t.id === dispatchConfirmTaskId)
+                          ?.probeIds,
+                      )
+                      ? rawTasks.find((t: any) => t.id === dispatchConfirmTaskId)
+                          .probeIds.length
+                      : 0
+                    : probes?.filter((p: any) =>
+                        p.taskIds?.includes(dispatchConfirmTaskId),
+                      )?.length || 0}{" "}
+                  个探针。
                 </div>
               </div>
             ) : (
@@ -1500,14 +1486,7 @@ export function TaskOnetimePage() {
             {!dispatchKey && (
               <Button
                 onClick={handleDispatchAction}
-                disabled={
-                  dispatchMutation.isPending ||
-                  (isTenant &&
-                    (dispatchProbeIds.length === 0 ||
-                      (tenantOptions !== undefined &&
-                        dispatchProbeIds.length >
-                          tenantOptions.limits.maxBoundProbesPerTask)))
-                }
+                disabled={dispatchMutation.isPending}
               >
                 确认下发
               </Button>

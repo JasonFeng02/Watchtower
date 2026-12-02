@@ -417,9 +417,14 @@ export function UserPage() {
 
   const resetPasswordMut = useMutation({
     mutationFn: (payload: { userId: number; password: string }) =>
-      apiPut(`/users/${payload.userId}/password`, {
-        password: payload.password,
-      }),
+      apiPut(
+        isTenant
+          ? `/tenant/members/${payload.userId}/password`
+          : `/users/${payload.userId}/password`,
+        {
+          password: payload.password,
+        },
+      ),
     onSuccess: () => {
       toast.success("密码重置成功");
       setResetPasswordForm(initialResetPasswordForm);
@@ -701,26 +706,25 @@ export function UserPage() {
                                     类型
                                   </Button>
                                 )}
-                                {!isTenant &&
-                                  (isSelf ? (
-                                    <Button
-                                      variant="outline"
-                                      size="sm"
-                                      onClick={() => setSelfPasswordOpen(true)}
-                                    >
-                                      <KeyRound className="mr-2 h-4 w-4" />
-                                      修改
-                                    </Button>
-                                  ) : (
-                                    <Button
-                                      variant="outline"
-                                      size="sm"
-                                      onClick={() => setResetTarget(u)}
-                                    >
-                                      <KeyRound className="mr-2 h-4 w-4" />
-                                      重置
-                                    </Button>
-                                  ))}
+                                {isSelf ? (
+                                  <Button
+                                    variant="outline"
+                                    size="sm"
+                                    onClick={() => setSelfPasswordOpen(true)}
+                                  >
+                                    <KeyRound className="mr-2 h-4 w-4" />
+                                    修改
+                                  </Button>
+                                ) : (
+                                  <Button
+                                    variant="outline"
+                                    size="sm"
+                                    onClick={() => setResetTarget(u)}
+                                  >
+                                    <KeyRound className="mr-2 h-4 w-4" />
+                                    重置
+                                  </Button>
+                                )}
                               </div>
                             </TableCell>
                           )}

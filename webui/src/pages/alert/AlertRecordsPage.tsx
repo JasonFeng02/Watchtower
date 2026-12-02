@@ -518,15 +518,15 @@ export function AlertRecordsPage() {
                       <TableCell>
                         {a.status === "resolved" || a.status === "recovered" ? (
                           <span className="flex items-center text-sm font-medium">
-                            <CheckCircle2 className="mr-1.5 h-4 w-4" /> {isTenant ? "已恢复" : "Resolved"}
+                            <CheckCircle2 className="mr-1.5 h-4 w-4" /> 已恢复
                           </span>
-                        ) : a.status === "acknowledged" ? (
+                        ) : a.status === "acknowledged" || a.status === "ack" ? (
                           <span className="flex items-center text-sm font-medium text-muted-foreground">
                             <CheckCircle2 className="mr-1.5 h-4 w-4" /> 已确认
                           </span>
                         ) : (
                           <span className="flex items-center text-sm font-medium text-destructive">
-                            <AlertTriangle className="mr-1.5 h-4 w-4" /> {isTenant ? "告警中" : "Firing"}
+                            <AlertTriangle className="mr-1.5 h-4 w-4" /> 告警中
                           </span>
                         )}
                       </TableCell>

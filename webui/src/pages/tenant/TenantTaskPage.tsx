@@ -1,17 +1,16 @@
 import { useState } from "react";
 import { Link, useParams } from "@tanstack/react-router";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { toast } from "sonner";
-import { apiGet, createIdempotentSubmit } from "@/lib/api";
+import { useQuery } from "@tanstack/react-query";
+import { apiGet } from "@/lib/api";
 import { getTaskTypeLabel } from "@/lib/taskType";
 import { isAdminRole, normalizeRoleType } from "@/lib/permission";
 import type { TenantTaskOptions } from "@/lib/tenantQuota";
 import { useAuthStore } from "@/stores";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
-import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from "@/components/ui/dialog";
+import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Table, TableHeader, TableRow, TableHead, TableCell, TableBody } from "@/components/ui/table";
-import { ProbeChoices, type TenantProbe } from "@/components/task/ProbeChoices";
+import { type TenantProbe } from "@/components/task/ProbeChoices";
 import { CreateTaskDialog } from "./CreateTaskDialog";
 
 interface TenantTask {
@@ -46,38 +45,6 @@ function statusLabel(status: string) {
 }
 function formatTime(time?: string) {
   return time ? new Date(time).toLocaleString() : "—";
-}
-
-function DispatchDialog({ task, base, probes, limit, onClose }: {
-  task: TenantTask; base: string; probes: TenantProbe[]; limit: number; onClose: () => void;
-}) {
-  const qc = useQueryClient();
-  const available = probes.filter(p => task.taskType !== "websocket" || p.capabilities?.includes("websocket"));
-  const [selected, setSelected] = useState(task.probeIds || []);
-  const [submitIntent] = useState(createIdempotentSubmit);
-  const ids = selected.filter(id => available.some(p => p.id === id && p.available !== false));
-  const dispatch = useMutation({
-    mutationFn: () => submitIntent(base + "/tasks/" + task.id + "/dispatch", { probeIds: [...ids].sort((a, b) => a - b) }),
-    onSuccess: () => {
-      qc.invalidateQueries({ queryKey: [base, "tasks"] });
-      toast.success("已提交下发");
-      onClose();
-    },
-  });
-  return (
-    <Dialog open onOpenChange={open => { if (!open && !dispatch.isPending) onClose(); }}>
-      <DialogContent aria-describedby={undefined}>
-        <DialogHeader><DialogTitle>下发任务 · {task.name}</DialogTitle></DialogHeader>
-        <ProbeChoices probes={available} selected={ids} limit={limit} onChange={setSelected} />
-        {ids.length > limit && <p className="text-sm text-destructive">请将本次下发的探针减少至 {limit} 个以内。</p>}
-        {dispatch.error && <p role="alert" className="text-destructive">{dispatch.error.message}</p>}
-        <DialogFooter>
-          <Button variant="outline" disabled={dispatch.isPending} onClick={onClose}>取消</Button>
-          <Button disabled={!ids.length || ids.length > limit || dispatch.isPending} onClick={() => dispatch.mutate()}>确认下发</Button>
-        </DialogFooter>
-      </DialogContent>
-    </Dialog>
-  );
 }
 
 function TaskDetail({ id, base, probes, onClose }: {
@@ -155,7 +122,6 @@ function TaskDetail({ id, base, probes, onClose }: {
 
 function TaskWorkspace({ base, tenantId, canCreate, mode }: { mode?: TenantTask["mode"]; base: string; tenantId?: string; canCreate: boolean }) {
   const [createOpen, setCreateOpen] = useState(false);
-  const [dispatch, setDispatch] = useState<TenantTask | null>(null);
   const [detail, setDetail] = useState<number | null>(null);
   const tasks = useQuery({ queryKey: [base, "tasks"], queryFn: () => apiGet<TenantTask[]>(base + "/tasks"), refetchInterval: 15_000 });
   const probes = useQuery({ queryKey: [base, "probes"], queryFn: () => apiGet<TenantProbe[]>(base + "/probes"), refetchInterval: 30_000 });
@@ -190,17 +156,12 @@ function TaskWorkspace({ base, tenantId, canCreate, mode }: { mode?: TenantTask[
               <TableCell>{task.mode === "OneTime" ? "单次" : "定时"}</TableCell><TableCell>{statusLabel(task.status)}</TableCell>
               <TableCell><div className="flex gap-2">
                 <Button size="sm" variant="outline" onClick={() => setDetail(task.id)}>运行详情</Button>
-                {canCreate && <Button size="sm" variant="outline"
-                  disabled={!task.enabled || task.status === "quota_exceeded" || !probes.data?.length || !options.data}
-                  onClick={() => setDispatch(task)}>手动下发</Button>}
               </div></TableCell>
             </TableRow>)}
           </TableBody>
         </Table>
       </div>
       {createOpen && options.data && <CreateTaskDialog fixedMode={mode} base={base} probes={probes.data || []} options={options.data} onClose={() => setCreateOpen(false)} />}
-      {dispatch && options.data && <DispatchDialog task={dispatch} base={base} probes={probes.data || []}
-        limit={options.data.limits.maxBoundProbesPerTask} onClose={() => setDispatch(null)} />}
       {detail && <TaskDetail id={detail} base={base} probes={probes.data || []} onClose={() => setDetail(null)} />}
     </div>
   );

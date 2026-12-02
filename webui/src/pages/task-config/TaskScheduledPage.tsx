@@ -49,10 +49,9 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { apiGet, apiPost, apiPut, apiDelete, createIdempotentSubmit } from "@/lib/api";
-import { bindTaskToTenantCatalog } from "@/lib/tenantCatalog";
+import { bindTaskToTenantCatalog, syncTaskTenantCatalog } from "@/lib/tenantCatalog";
 import { useWorkspace } from "@/lib/workspace";
 import type { TenantTaskOptions } from "@/lib/tenantQuota";
-import { ProbeChoices, type TenantProbe } from "@/components/task/ProbeChoices";
 import {
   Plus,
   Pencil,
@@ -63,7 +62,6 @@ import {
   Square,
   Loader2,
   Network,
-  Eye,
   BookOpen,
   Zap,
   Activity,
@@ -74,7 +72,6 @@ import {
   CheckCircle2,
   HardDrive,
   Shield,
-  Send,
 } from "lucide-react";
 import dayjs from "dayjs";
 import { toast } from "sonner";
@@ -179,8 +176,6 @@ export function TaskScheduledPage() {
   const [dimensionModalTaskId, setDimensionModalTaskId] = useState<
     number | null
   >(null);
-  const [dispatchTarget, setDispatchTarget] = useState<any | null>(null);
-  const [dispatchProbeIds, setDispatchProbeIds] = useState<number[]>([]);
   const [searchQuery, setSearchQuery] = useState("");
   const [statusFilter, setStatusFilter] = useState("all");
   const [typeFilter, setTypeFilter] = useState("all");
@@ -191,7 +186,6 @@ export function TaskScheduledPage() {
     [],
   );
   const [submitIntent] = useState(createIdempotentSubmit);
-  const [dispatchIntent] = useState(createIdempotentSubmit);
   const [form, setForm] = useState({
     name: "",
     desc: "",
@@ -237,11 +231,6 @@ export function TaskScheduledPage() {
     enabled: !isTenant,
     staleTime: 60_000,
   });
-  const { data: tenantProbes = [] } = useQuery({
-    queryKey: ["probes", "tenant"],
-    queryFn: () => apiGet<TenantProbe[]>("/tenant/probes"),
-    enabled: isTenant,
-  });
   const { data: tenantOptions } = useQuery({
     queryKey: ["tenant", "task-options"],
     queryFn: () => apiGet<TenantTaskOptions>("/tenant/task-options"),
@@ -254,18 +243,32 @@ export function TaskScheduledPage() {
   });
   const minInterval = tenantOptions?.limits?.minTaskIntervalSeconds || 0;
   const cronOptions = useMemo(() => {
-    if (!isTenant || minInterval <= 0) return CRON_PRESETS;
-    const filtered = CRON_PRESETS.filter((item) => item.seconds >= minInterval);
-    if (!filtered.some((item) => item.seconds === minInterval)) {
-      filtered.push({
+    const base =
+      !isTenant || minInterval <= 0
+        ? [...CRON_PRESETS]
+        : CRON_PRESETS.filter((item) => item.seconds >= minInterval);
+    if (
+      isTenant &&
+      minInterval > 0 &&
+      !base.some((item) => item.seconds === minInterval)
+    ) {
+      base.push({
         value: `@every ${minInterval}s`,
         label: `每${minInterval}秒`,
         seconds: minInterval,
       });
-      filtered.sort((a, b) => a.seconds - b.seconds);
+      base.sort((a, b) => a.seconds - b.seconds);
     }
-    return filtered;
-  }, [isTenant, minInterval]);
+    const editingCron = String(editingTask?.cron || "").trim();
+    if (editingCron && !base.some((item) => item.value === editingCron)) {
+      base.push({
+        value: editingCron,
+        label: editingCron,
+        seconds: minInterval,
+      });
+    }
+    return base;
+  }, [isTenant, minInterval, editingTask]);
   const availableTaskTypes = useMemo(() => {
     const all = taskTypeOptions(isTenant ? undefined : securityPolicies);
     if (!isTenant || !tenantOptions?.taskTypes?.length) return all;
@@ -304,46 +307,74 @@ export function TaskScheduledPage() {
       toast.error(err?.message || t("common.error"));
     },
   });
-  const tenantDispatchMut = useMutation({
-    mutationFn: ({ taskId, probeIds }: { taskId: number; probeIds: number[] }) =>
-      dispatchIntent(`/tenant/tasks/${taskId}/dispatch`, {
-        probeIds: [...probeIds].sort((a, b) => a - b),
-      }),
-    onSuccess: () => {
-      qc.invalidateQueries({ queryKey: ["tasks"] });
-      toast.success("已提交下发");
-      setDispatchTarget(null);
-    },
-    onError: (err: any) => toast.error(err?.message || "下发失败"),
-  });
   const updateMut = useMutation({
-    mutationFn: ({ id, ...data }: any) => apiPut(`/tasks/${id}`, data),
+    mutationFn: async ({ id, dimensionIds, statusPageIds, ...data }: any) => {
+      if (!isTenant) {
+        return apiPut(`/tasks/${id}`, {
+          ...data,
+          ...(dimensionIds !== undefined ? { dimensionIds } : {}),
+          ...(statusPageIds !== undefined ? { statusPageIds } : {}),
+        });
+      }
+      const payload: Record<string, unknown> = {};
+      if (data.name !== undefined) payload.name = String(data.name).trim();
+      if (data.desc !== undefined) payload.desc = String(data.desc || "").trim();
+      if (data.cron !== undefined) payload.cron = String(data.cron).trim();
+      if (data.enabled !== undefined) payload.enabled = !!data.enabled;
+      if (data.params !== undefined) payload.params = data.params;
+      const updated = await apiPut(`/tenant/tasks/${id}`, payload);
+      if (Array.isArray(dimensionIds)) {
+        await syncTaskTenantCatalog("dimensions", dimensions, dimensionIds, id);
+      }
+      if (Array.isArray(statusPageIds)) {
+        await syncTaskTenantCatalog("status-pages", tenantStatusPages, statusPageIds, id);
+      }
+      return updated;
+    },
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ["tasks"] });
       qc.invalidateQueries({ queryKey: ["task-dimensions"] });
       qc.invalidateQueries({ queryKey: ["dimensions"] });
+      if (isTenant) {
+        qc.invalidateQueries({ queryKey: ["status-pages"] });
+        qc.invalidateQueries({ queryKey: ["tenant", "task-options"] });
+      }
       setDialogOpen(false);
       toast.success(t("common.success"));
     },
     onError: (err: any) => toast.error(err?.message || t("common.error")),
   });
   const deleteMut = useMutation({
-    mutationFn: (id: number) => apiDelete(`/tasks/${id}`),
+    mutationFn: (id: number) =>
+      apiDelete(isTenant ? `/tenant/tasks/${id}` : `/tasks/${id}`),
     onSuccess: (_res, id) => {
       qc.invalidateQueries({ queryKey: ["tasks"] });
       qc.invalidateQueries({ queryKey: ["task-dimensions"] });
       qc.invalidateQueries({ queryKey: ["dimensions"] });
+      if (isTenant) {
+        qc.invalidateQueries({ queryKey: ["status-pages"] });
+        qc.invalidateQueries({ queryKey: ["tenant", "task-options"] });
+      }
       setSelectedTaskIds((prev) => prev.filter((taskId) => taskId !== id));
       toast.success(t("common.success"));
     },
+    onError: (err: any) => toast.error(err?.message || t("common.error")),
   });
   const batchDeleteMut = useMutation({
     mutationFn: (ids: number[]) =>
-      Promise.all(ids.map((id) => apiDelete(`/tasks/${id}`))),
+      Promise.all(
+        ids.map((id) =>
+          apiDelete(isTenant ? `/tenant/tasks/${id}` : `/tasks/${id}`),
+        ),
+      ),
     onSuccess: (_res, ids) => {
       qc.invalidateQueries({ queryKey: ["tasks"] });
       qc.invalidateQueries({ queryKey: ["task-dimensions"] });
       qc.invalidateQueries({ queryKey: ["dimensions"] });
+      if (isTenant) {
+        qc.invalidateQueries({ queryKey: ["status-pages"] });
+        qc.invalidateQueries({ queryKey: ["tenant", "task-options"] });
+      }
       setBatchDeleteOpen(false);
       setSelectedTaskIds((prev) => prev.filter((id) => !ids.includes(id)));
       toast.success(`已删除 ${ids.length} 个任务`);
@@ -376,7 +407,19 @@ export function TaskScheduledPage() {
   const openEdit = (task: any) => {
     const taskType = normalizeTaskType(task?.taskType);
     setEditingTask(task);
-    setPublication({ enabled: !!task.statusPageIds?.length, ids: task.statusPageIds || [], name: task.statusPageName || "" });
+    const statusPageIds = isTenant
+      ? (Array.isArray(tenantStatusPages) ? tenantStatusPages : [])
+          .filter(
+            (sp: any) => Array.isArray(sp?.taskIds) && sp.taskIds.includes(task.id),
+          )
+          .map((sp: any) => Number(sp.id))
+          .filter((id: number) => Number.isFinite(id))
+      : task.statusPageIds || [];
+    setPublication({
+      enabled: statusPageIds.length > 0,
+      ids: statusPageIds,
+      name: task.statusPageName || "",
+    });
     setStep(1);
     setValidationErrors([]);
     setForm({
@@ -416,6 +459,7 @@ export function TaskScheduledPage() {
     if (!form.name) errs.push("请输入任务名称");
     if (!form.cron) errs.push("请输入执行频率(Cron)");
     if (
+      !editingTask &&
       isTenant &&
       tenantOptions &&
       tenantOptions.usedTasks >= tenantOptions.limits.maxTasks
@@ -456,7 +500,7 @@ export function TaskScheduledPage() {
     }
 
     if (isTenant) {
-      createMut.mutate({
+      const payload = {
         name: form.name.trim(),
         desc: String(form.desc || "").trim(),
         taskType: form.taskType,
@@ -466,7 +510,13 @@ export function TaskScheduledPage() {
         params: normalizeTaskParams(form.taskType, params),
         dimensionIds: selectedDimensionIds,
         statusPageIds: publication.enabled ? publication.ids : [],
-      });
+      };
+      if (editingTask) {
+        const { taskType: _tt, mode: _m, ...updatePayload } = payload;
+        updateMut.mutate({ id: editingTask.id, ...updatePayload });
+      } else {
+        createMut.mutate(payload);
+      }
       return;
     }
 
@@ -682,7 +732,7 @@ export function TaskScheduledPage() {
               <TooltipContent>{t("task.newTask")}</TooltipContent>
             </Tooltip>
           )}
-          {!isTenant && (
+          {editable && (
             <Tooltip>
               <TooltipTrigger asChild>
                 <Button
@@ -712,7 +762,7 @@ export function TaskScheduledPage() {
           <Table>
             <TableHeader>
               <TableRow>
-                {!isTenant && (
+                {editable && (
                   <TableHead className="w-[48px]">
                     <Checkbox
                       checked={
@@ -743,7 +793,7 @@ export function TaskScheduledPage() {
                 <TableHead className="w-[120px] text-center ">
                   拨测频率
                 </TableHead>
-                <TableHead className="w-[140px] ">{isTenant ? "创建时间" : "更新时间"}</TableHead>
+                <TableHead className="w-[140px] ">更新时间</TableHead>
                 <TableHead className="w-[180px] text-right ">
                   {t("common.actions")}
                 </TableHead>
@@ -752,13 +802,13 @@ export function TaskScheduledPage() {
             <TableBody>
               {isLoading ? (
                 <TableRow>
-                  <TableCell colSpan={isTenant ? 10 : 11} className="h-32 text-center">
+                  <TableCell colSpan={editable ? 11 : 10} className="h-32 text-center">
                     <Loader2 className="mx-auto h-5 w-5 animate-spin" />
                   </TableCell>
                 </TableRow>
               ) : !filteredTasks?.length ? (
                 <TableRow>
-                  <TableCell colSpan={isTenant ? 10 : 11} className="h-32 text-center">
+                  <TableCell colSpan={editable ? 11 : 10} className="h-32 text-center">
                     {t("common.noData")}
                   </TableCell>
                 </TableRow>
@@ -897,7 +947,7 @@ export function TaskScheduledPage() {
 
                   return (
                     <TableRow key={task.id}>
-                      {!isTenant && (
+                      {editable && (
                         <TableCell>
                           <Checkbox
                             checked={selectedTaskIdSet.has(Number(task.id))}
@@ -1020,30 +1070,18 @@ export function TaskScheduledPage() {
                                 variant="ghost"
                                 size="icon"
                                 className="h-8 w-8 hover:bg-muted hover:text-foreground"
-                                onClick={() =>
-                                  navigate({
-                                    to: `${routePrefix}/task-detail` as any,
-                                    search: { id: task.id } as any,
-                                  })
-                                }
-                              >
-                                <Eye className="h-4 w-4" />
-                              </Button>
-                            </TooltipTrigger>
-                            <TooltipContent>预览</TooltipContent>
-                          </Tooltip>
-
-                          <Tooltip>
-                            <TooltipTrigger asChild>
-                              <Button
-                                variant="ghost"
-                                size="icon"
-                                className="h-8 w-8 hover:bg-muted hover:text-foreground"
                                 onClick={() => {
                                   const tt = normalizeTaskType(task.taskType);
                                   if (tt) {
+                                    const end = dayjs();
+                                    const start = end.subtract(3, "hour");
                                     navigate({
                                       to: `${routePrefix}/logs/${tt}` as any,
+                                      search: {
+                                        task_id: String(task.id),
+                                        startTime: start.format("YYYY-MM-DD HH:mm:ss"),
+                                        endTime: end.format("YYYY-MM-DD HH:mm:ss"),
+                                      } as any,
                                     });
                                   }
                                 }}
@@ -1054,32 +1092,7 @@ export function TaskScheduledPage() {
                             <TooltipContent>日志</TooltipContent>
                           </Tooltip>
 
-                          {isTenant ? (
-                            canWrite && (
-                              <Tooltip>
-                                <TooltipTrigger asChild>
-                                  <Button
-                                    variant="ghost"
-                                    size="icon"
-                                    className="h-8 w-8 hover:bg-primary/10 hover:text-primary"
-                                    disabled={
-                                      !task.enabled ||
-                                      task.status === "quota_exceeded" ||
-                                      !tenantProbes.length ||
-                                      !tenantOptions
-                                    }
-                                    onClick={() => {
-                                      setDispatchTarget(task);
-                                      setDispatchProbeIds(task.probeIds || []);
-                                    }}
-                                  >
-                                    <Send className="h-4 w-4" />
-                                  </Button>
-                                </TooltipTrigger>
-                                <TooltipContent>手动下发</TooltipContent>
-                              </Tooltip>
-                            )
-                          ) : (
+                          {editable && (
                             <>
                               <Tooltip>
                                 <TooltipTrigger asChild>
@@ -1455,65 +1468,6 @@ export function TaskScheduledPage() {
         taskId={dimensionModalTaskId}
         onClose={() => setDimensionModalTaskId(null)}
       />
-
-      {isTenant && dispatchTarget && tenantOptions && (
-        <Dialog open onOpenChange={(open) => { if (!open && !tenantDispatchMut.isPending) setDispatchTarget(null); }}>
-          <DialogContent aria-describedby={undefined}>
-            <DialogHeader>
-              <DialogTitle>手动下发 · {dispatchTarget.name}</DialogTitle>
-            </DialogHeader>
-            {(() => {
-              const avail = tenantProbes.filter(
-                (p) =>
-                  normalizeTaskType(dispatchTarget.taskType) !== "websocket" ||
-                  p.capabilities?.includes("websocket"),
-              );
-              const ids = dispatchProbeIds.filter((id) =>
-                avail.some((p) => p.id === id && p.available !== false),
-              );
-              const limit = tenantOptions.limits.maxBoundProbesPerTask;
-              return (
-                <>
-                  <ProbeChoices
-                    probes={avail}
-                    selected={ids}
-                    limit={limit}
-                    onChange={setDispatchProbeIds}
-                  />
-                  {ids.length > limit && (
-                    <p className="text-sm text-destructive">
-                      请将本次下发的探针减少至 {limit} 个以内。
-                    </p>
-                  )}
-                  <DialogFooter>
-                    <Button
-                      variant="outline"
-                      disabled={tenantDispatchMut.isPending}
-                      onClick={() => setDispatchTarget(null)}
-                    >
-                      取消
-                    </Button>
-                    <Button
-                      disabled={!ids.length || ids.length > limit || tenantDispatchMut.isPending}
-                      onClick={() =>
-                        tenantDispatchMut.mutate({
-                          taskId: dispatchTarget.id,
-                          probeIds: ids,
-                        })
-                      }
-                    >
-                      {tenantDispatchMut.isPending && (
-                        <Loader2 className="mr-2 h-4 w-4 animate-spin" />
-                      )}
-                      确认下发
-                    </Button>
-                  </DialogFooter>
-                </>
-              );
-            })()}
-          </DialogContent>
-        </Dialog>
-      )}
     </div>
   );
 }

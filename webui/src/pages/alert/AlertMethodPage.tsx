@@ -357,7 +357,8 @@ export function AlertMethodPage() {
   });
 
   const deleteActionMut = useMutation({
-    mutationFn: (id: number) => apiDelete(`/actions/${id}`),
+    mutationFn: (id: number | string) =>
+      apiDelete(isTenant ? `/tenant/ops/methods/${id}` : `/actions/${id}`),
     onSuccess: () => {
       toast.success("告警方式已删除");
       setDeleteTarget(null);
@@ -684,16 +685,14 @@ export function AlertMethodPage() {
                               >
                                 <Pencil className="h-4 w-4" />
                               </Button>
-                              {!isTenant && (
-                                <Button
-                                  variant="ghost"
-                                  size="icon"
-                                  className="text-muted-foreground hover:text-destructive"
-                                  onClick={() => setDeleteTarget(m)}
-                                >
-                                  <Trash2 className="h-4 w-4" />
-                                </Button>
-                              )}
+                              <Button
+                                variant="ghost"
+                                size="icon"
+                                className="text-muted-foreground hover:text-destructive"
+                                onClick={() => setDeleteTarget(m)}
+                              >
+                                <Trash2 className="h-4 w-4" />
+                              </Button>
                             </div>
                           </TableCell>
                         )}

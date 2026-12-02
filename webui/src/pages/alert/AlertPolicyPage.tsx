@@ -834,11 +834,13 @@ export function AlertPolicyPage() {
   });
 
   const deletePolicyMut = useMutation({
-    mutationFn: (id: number) => apiDelete(`/alert-policies/${id}`),
+    mutationFn: (id: number | string) =>
+      apiDelete(isTenant ? `/tenant/ops/policies/${id}` : `/alert-policies/${id}`),
     onSuccess: () => {
       toast.success("策略已删除");
       setDeleteTarget(null);
       qc.invalidateQueries({ queryKey: ["alertPolicies"] });
+      qc.invalidateQueries({ queryKey: ["actions"] });
     },
     onError: (err: any) => toast.error(`删除失败: ${err.message}`),
   });
@@ -1273,6 +1275,14 @@ export function AlertPolicyPage() {
                                 onClick={() => openEdit(p)}
                               >
                                 <Pencil className="h-4 w-4" />
+                              </Button>
+                              <Button
+                                variant="ghost"
+                                size="icon"
+                                className="text-muted-foreground hover:text-destructive"
+                                onClick={() => setDeleteTarget(p)}
+                              >
+                                <Trash2 className="h-4 w-4" />
                               </Button>
                             </div>
                           </TableCell>

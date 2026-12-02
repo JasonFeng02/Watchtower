@@ -660,14 +660,22 @@ export function LogsPage({
     enabled: !isTenant,
   });
 
-  const [filterTask, setFilterTask] = useState<string>("all");
+  const initialTaskId = String(search?.taskId || search?.task_id || "all");
+  const initialStart =
+    search?.startTime && dayjs(search.startTime).isValid()
+      ? dayjs(search.startTime).format("YYYY-MM-DDTHH:mm")
+      : dayjs().subtract(24, "hour").format("YYYY-MM-DDTHH:mm");
+  const initialEnd =
+    search?.endTime && dayjs(search.endTime).isValid()
+      ? dayjs(search.endTime).format("YYYY-MM-DDTHH:mm")
+      : dayjs().format("YYYY-MM-DDTHH:mm");
+
+  const [filterTask, setFilterTask] = useState<string>(initialTaskId);
   const [filterProbe, setFilterProbe] = useState<string>("all");
   const [filterStatus, setFilterStatus] = useState<string>("all");
   const [customValues, setCustomValues] = useState<Record<string, string>>({});
-  const [startDate, setStartDate] = useState(
-    dayjs().subtract(24, "hour").format("YYYY-MM-DDTHH:mm"),
-  );
-  const [endDate, setEndDate] = useState(dayjs().format("YYYY-MM-DDTHH:mm"));
+  const [startDate, setStartDate] = useState(initialStart);
+  const [endDate, setEndDate] = useState(initialEnd);
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState("50");
   const [pageInput, setPageInput] = useState("1");
@@ -701,6 +709,30 @@ export function LogsPage({
     start: dayjs(startDate).valueOf(),
     end: dayjs(endDate).valueOf(),
   });
+
+  useEffect(() => {
+    const nextTask = String(search?.taskId || search?.task_id || "all");
+    const nextStart =
+      search?.startTime && dayjs(search.startTime).isValid()
+        ? dayjs(search.startTime).format("YYYY-MM-DDTHH:mm")
+        : "";
+    const nextEnd =
+      search?.endTime && dayjs(search.endTime).isValid()
+        ? dayjs(search.endTime).format("YYYY-MM-DDTHH:mm")
+        : "";
+    if (nextTask !== "all" || nextStart || nextEnd) {
+      if (nextTask !== "all") setFilterTask(nextTask);
+      if (nextStart) setStartDate(nextStart);
+      if (nextEnd) setEndDate(nextEnd);
+      setAppliedFilters((prev) => ({
+        ...prev,
+        taskId: nextTask !== "all" ? nextTask : prev.taskId,
+        start: nextStart ? dayjs(nextStart).valueOf() : prev.start,
+        end: nextEnd ? dayjs(nextEnd).valueOf() : prev.end,
+      }));
+      setPage(1);
+    }
+  }, [search?.taskId, search?.task_id, search?.startTime, search?.endTime]);
 
   const handleSearch = () => {
     setAppliedFilters({
