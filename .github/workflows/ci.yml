@@ -15,8 +15,8 @@ jobs:
       - name: Frontend
         working-directory: webui
         run: |
-          npm ci
-          npm audit --audit-level=high
+          npm ci --no-audit
+          sh scripts/ci-audit.sh
           npm test
           npm run build
       - name: Installation files
