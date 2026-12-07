@@ -34,6 +34,7 @@ DEPLOYMENT_COMMITTED=0
 NATS_DATA_MIGRATED=0
 NATS_DATA_OWNER=""
 NATS_LOGS_OWNER=""
+NATS_AUTH_CANDIDATE=""
 
 VERSION="${WATCHTOWER_VERSION:-latest}"
 RELEASE_TAG=""
@@ -556,7 +557,8 @@ discover_existing_deployment() {
 }
 
 compose() {
-  local args=(compose)
+  # Staged Compose files still describe paths relative to the installed project.
+  local args=(compose --project-directory "$CONFIG_DIR")
   [[ -z "$RECOVERED_ENV_FILE" ]] || args+=(--env-file "$RECOVERED_ENV_FILE")
   args+=(-f "${UPGRADE_COMPOSE_FILE:-$CONFIG_DIR/docker-compose.yaml}")
   if [[ -n "$STAGED_OVERRIDE" ]]; then
@@ -568,6 +570,7 @@ compose() {
 }
 
 cleanup_upgrade_files() {
+  [[ -z "$NATS_AUTH_CANDIDATE" ]] || rm -f "$NATS_AUTH_CANDIDATE"
   [[ "$DEPLOYMENT_COMMITTED" == 0 ]] || rollback_deployment
   [[ "$NATS_DATA_MIGRATED" == 0 ]] || restore_nats_data_ownership
   [[ -z "$RECOVERED_ENV_FILE" ]] || rm -f "$RECOVERED_ENV_FILE"
@@ -918,7 +921,6 @@ migrate_nats_data_ownership() {
     if [ -d /logs ]; then printf "logs|%s\n" "$(stat -c %u:%g /logs)"; fi
     chown -R 10001:10001 /data
     if [ -d /logs ]; then chown -R 10001:10001 /logs; fi
-    nats-server -t --config /etc/nats/nats.conf >/dev/null 2>&1
   ' 2>/dev/null)" || status=$?
   while IFS='|' read -r name owner; do
     [[ "$owner" =~ ^[0-9]+:[0-9]+$ ]] || continue
@@ -926,7 +928,60 @@ migrate_nats_data_ownership() {
     if [[ "$name" == logs ]]; then NATS_LOGS_OWNER="$owner"; fi
   done <<< "$record"
   [[ -z "$NATS_DATA_OWNER" ]] || NATS_DATA_MIGRATED=1
-  [[ "$status" == 0 && -n "$NATS_DATA_OWNER" ]] || die "NATS 数据权限迁移或配置预检失败；尚未替换原部署。"
+  [[ "$status" == 0 && -n "$NATS_DATA_OWNER" ]] || die "NATS 数据权限迁移失败（退出码 ${status}）。请检查 /data 和 /logs 的挂载及属主。"
+}
+
+prepare_legacy_nats_authorization() {
+  local live="$APP_DIR/nats-auth/authorization.conf" snapshot="$STAGING_DIR/authorization.original"
+  if [[ -n "$NATS_AUTH_CANDIDATE" ]]; then
+    rm -f "$NATS_AUTH_CANDIDATE"
+    NATS_AUTH_CANDIDATE=""
+  fi
+  [[ "$MODE" == upgrade && -f "$live" && ! -L "$live" ]] || return 0
+  grep -Fxq ',' "$live" || return 0
+  cp "$live" "$snapshot"
+  # Before 4.4.16 the encoder ended each probe with a newline before appending
+  # the next comma. Only migrate that generator's single-line JSON records.
+  if ! awk '
+    NR == 1 && $0 == "authorization { users: [ { user: \"watchtower-server\", password: $NATS_AUTH_TOKEN }," { expect="probe"; next }
+    expect == "probe" && /^\{"password":.*,"permissions":\{.*,"user":"probe-[1-9][0-9]*"\}$/ { probes++; expect="separator"; next }
+    expect == "separator" && $0 == "," { expect="probe"; next }
+    expect == "separator" && $0 == "" { expect="end"; next }
+    expect == "end" && $0 == "] }" { expect="done"; next }
+    { exit 1 }
+    END { if (probes < 2 || expect != "done") exit 1 }
+  ' "$snapshot"; then
+    return 0
+  fi
+  NATS_AUTH_CANDIDATE="$(mktemp "$APP_DIR/nats-auth/.authorization.upgrade.XXXXXX")"
+  sed '/^,$/d' "$snapshot" > "$NATS_AUTH_CANDIDATE"
+  chown 10001:10001 "$NATS_AUTH_CANDIDATE"
+}
+
+check_nats_configuration() {
+  local args=(run --rm --no-deps -T) status=0
+  if [[ -n "$NATS_AUTH_CANDIDATE" ]]; then
+    args+=(-v "$NATS_AUTH_CANDIDATE:/etc/nats/auth/authorization.conf:ro")
+  fi
+  # Validate with the runtime entrypoint and UID. Parser diagnostics can contain tokens.
+  compose "${args[@]}" watchtower-nats nats-server --config /etc/nats/nats.conf -t >/dev/null 2>&1 || status=$?
+  [[ "$status" == 0 ]] || die "NATS 配置预检失败（退出码 ${status}）。请检查 nats.conf、授权文件及 TLS 挂载是否可由 10001:10001 读取。"
+}
+
+commit_nats_authorization() {
+  [[ -n "$NATS_AUTH_CANDIDATE" ]] || return 0
+  local live="$APP_DIR/nats-auth/authorization.conf"
+  # Stop the writer only after preflight and within the normal rollback path.
+  compose stop watchtower-server || die "无法停止旧主控以迁移 NATS 授权文件。"
+  if ! cmp -s "$STAGING_DIR/authorization.original" "$live"; then
+    prepare_legacy_nats_authorization
+    check_nats_configuration
+  fi
+  if [[ -n "$NATS_AUTH_CANDIDATE" ]]; then
+    mv -f "$NATS_AUTH_CANDIDATE" "$live"
+    NATS_AUTH_CANDIDATE=""
+    info "已迁移旧版 NATS 授权文件的探针记录分隔符。"
+  fi
 }
 
 restore_nats_data_ownership() {
@@ -1030,7 +1085,10 @@ main() {
   check_backend_credentials
   prepare_runtime_directories
   migrate_nats_data_ownership
+  prepare_legacy_nats_authorization
+  check_nats_configuration
   commit_deployment
+  commit_nats_authorization
   if ! compose up -d || ! wait_ready; then
     rollback_deployment
     die "WatchTower 未能通过 /healthz/ready，请检查容器日志。"

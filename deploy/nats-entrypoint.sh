@@ -7,9 +7,22 @@ if [ ! -r "$auth_file" ]; then
     echo "NATS authorization include is missing or unreadable: $auth_file" >&2
     exit 1
 fi
+
+# NATS parses environment references as config values. Quote digit-leading
+# hex secrets (e.g. 3e1...) so the broker reads the exact password string.
+case ${NATS_AUTH_TOKEN-} in
+    *[!0123456789abcdefABCDEF]*) ;;
+    [0-9]*) export NATS_AUTH_TOKEN="\"$NATS_AUTH_TOKEN\"" ;;
+esac
+
 if [ "$#" -eq 0 ]; then
     set -- nats-server --config /etc/nats/nats.conf
 fi
+for arg do
+    if [ "$arg" = "-t" ]; then
+        exec "$@"
+    fi
+done
 
 previous=$(cksum "$auth_file")
 "$@" -t
