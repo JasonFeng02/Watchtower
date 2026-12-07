@@ -21,4 +21,12 @@ bash -c "$(curl -fsSL https://raw.githubusercontent.com/JasonFeng02/Watchtower/m
 
 完成后访问服务器的 Web 页面，使用 `admin` 登录，在 WebUI 中配置探针可访问的服务地址和消息地址，再创建探针并复制页面提供的安装命令。域名、HTTPS 和外部网络访问由部署者自行配置。
 
+## 通过 Codex 接入 MCP
+
+部署包含 MCP 的主控和前端后，Codex 可通过实例的 `/mcp` 地址直接查询任务、探针和告警。在启动 Codex 的环境中设置个人 API Token `WATCHTOWER_API_TOKEN`，将示例域名替换为自己的 WatchTower 域名。
+
+```sh
+codex mcp add watchtower --url https://watchtower.example.com/mcp --bearer-token-env-var WATCHTOWER_API_TOKEN
+```
+
 WatchTower 的前端源码及安装材料采用[双重许可](LICENSE)：非商业用途免费，企业内部业务使用及其他商业用途需取得商业授权。主控与探针以官方二进制制品交付。商业授权请联系 [jasonfeng@fung.tel](mailto:jasonfeng@fung.tel)。

@@ -1,11 +1,14 @@
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Copy, KeyRound, Loader2, Plus, RotateCw, Trash2 } from "lucide-react";
+import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
 
 import { apiDelete, apiGet, apiPost } from "@/lib/api";
+import { copyText } from "@/lib/clipboard";
 import { formatDateTime } from "@/lib/frontend-utils";
 import { useWorkspace } from "@/lib/workspace";
+import { McpClientInfo } from "@/components/McpClientInfo";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
@@ -27,9 +30,22 @@ import {
   TableRow,
 } from "@/components/ui/table";
 
+interface ApiToken {
+  id: number;
+  name: string;
+  description?: string;
+  prefix?: string;
+  lastUsedAt?: string;
+  lastUsedIp?: string;
+  expiresAt?: string;
+  revokedAt?: string;
+  active?: boolean;
+}
+
 export function APITokenPage() {
+  const { t } = useTranslation();
   const qc = useQueryClient();
-  const { isTenant, canWrite } = useWorkspace();
+  const { user, isTenant, canWrite } = useWorkspace();
   const editable = !isTenant || canWrite;
   const [dialogOpen, setDialogOpen] = useState(false);
   const [createdToken, setCreatedToken] = useState("");
@@ -39,15 +55,15 @@ export function APITokenPage() {
     expiresAt: "",
   });
 
-  const { data = [], isLoading, isFetching, refetch } = useQuery({
-    queryKey: ["api-tokens", isTenant ? "tenant" : "admin"],
-    queryFn: () => apiGet(isTenant ? "/tenant/api-tokens" : "/api-tokens"),
+  const { data = [], isLoading, isFetching, isError, refetch } = useQuery({
+    queryKey: ["api-tokens", isTenant ? "tenant" : "admin", user?.id, user?.tenantId],
+    queryFn: () => apiGet<ApiToken[]>(isTenant ? "/tenant/api-tokens" : "/api-tokens"),
   });
   const tokens = Array.isArray(data) ? data : [];
 
   const createMut = useMutation({
     mutationFn: () =>
-      apiPost(
+      apiPost<{ token: string }>(
         isTenant ? "/tenant/api-tokens" : "/api-tokens",
         isTenant
           ? {
@@ -60,32 +76,32 @@ export function APITokenPage() {
               expiresAt: form.expiresAt ? new Date(form.expiresAt).toISOString() : null,
             },
       ),
-    onSuccess: (res: any) => {
+    onSuccess: (res) => {
       setCreatedToken(res?.token || "");
-      toast.success("API Token 已创建");
+      toast.success(t("mcpTokens.created"));
       qc.invalidateQueries({ queryKey: ["api-tokens"] });
     },
-    onError: (err: any) => toast.error(err?.message || "创建失败"),
+    onError: (err) => toast.error(err.message || t("mcpTokens.createFailed")),
   });
 
   const revokeMut = useMutation({
     mutationFn: (id: number) =>
       apiPost(isTenant ? `/tenant/api-tokens/${id}/revoke` : `/api-tokens/${id}/revoke`, {}),
     onSuccess: () => {
-      toast.success("Token 已吊销");
+      toast.success(t("mcpTokens.revoked"));
       qc.invalidateQueries({ queryKey: ["api-tokens"] });
     },
-    onError: (err: any) => toast.error(err?.message || "吊销失败"),
+    onError: (err) => toast.error(err.message || t("mcpTokens.revokeFailed")),
   });
 
   const deleteMut = useMutation({
     mutationFn: (id: number) =>
       apiDelete(isTenant ? `/tenant/api-tokens/${id}` : `/api-tokens/${id}`),
     onSuccess: () => {
-      toast.success("Token 已删除");
+      toast.success(t("mcpTokens.deleted"));
       qc.invalidateQueries({ queryKey: ["api-tokens"] });
     },
-    onError: (err: any) => toast.error(err?.message || "删除失败"),
+    onError: (err) => toast.error(err.message || t("mcpTokens.deleteFailed")),
   });
 
   const openCreate = () => {
@@ -98,40 +114,46 @@ export function APITokenPage() {
     setDialogOpen(true);
   };
 
-  const copy = async (value: string) => {
-    await navigator.clipboard.writeText(value);
-    toast.success("已复制");
+  const copyToken = async () => {
+    try {
+      await copyText(createdToken);
+      toast.success(t("mcpTokens.copied"));
+    } catch {
+      toast.error(t("mcpTokens.copyFailed"));
+    }
   };
 
   return (
     <div className="page-shell">
       <div className="page-header">
-        <div>
-          <h2 className="page-title">API Token</h2>
-        </div>
-        <div className="page-toolbar">
-          <Button variant="outline" size="icon" onClick={() => refetch()}>
-            <RotateCw className={`h-4 w-4 ${isFetching ? "animate-spin" : ""}`} />
-          </Button>
-          {editable && (
-            <Button onClick={openCreate}>
-              <Plus className="mr-2 h-4 w-4" />
-              新建 Token
-            </Button>
-          )}
-        </div>
+        <h1 className="page-title">MCP</h1>
       </div>
+      <McpClientInfo />
 
-      <Card className="overflow-hidden">
-        <Table>
+      <Card role="region" aria-labelledby="api-token-heading" className="min-w-0 overflow-hidden">
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b px-5 py-4">
+          <h2 id="api-token-heading" className="text-lg font-semibold tracking-tight">API Token</h2>
+          <div className="page-toolbar">
+            <Button variant="outline" size="icon" onClick={() => refetch()} aria-label={t("mcpTokens.refresh")}>
+              <RotateCw className={`h-4 w-4 ${isFetching ? "animate-spin" : ""}`} />
+            </Button>
+            {editable && (
+              <Button onClick={openCreate}>
+                <Plus className="mr-2 h-4 w-4" />
+                {t("mcpTokens.newToken")}
+              </Button>
+            )}
+          </div>
+        </div>
+        <Table className="min-w-[640px]">
           <TableHeader>
             <TableRow>
               <TableHead>ID</TableHead>
-              <TableHead>名称</TableHead>
-              <TableHead>前缀</TableHead>
-              <TableHead>最后使用</TableHead>
-              <TableHead>过期/状态</TableHead>
-              <TableHead className="text-right">操作</TableHead>
+              <TableHead>{t("common.name")}</TableHead>
+              <TableHead>{t("mcpTokens.prefix")}</TableHead>
+              <TableHead>{t("mcpTokens.lastUsed")}</TableHead>
+              <TableHead>{t("mcpTokens.expiryStatus")}</TableHead>
+              <TableHead className="text-right">{t("common.actions")}</TableHead>
             </TableRow>
           </TableHeader>
           <TableBody>
@@ -139,16 +161,23 @@ export function APITokenPage() {
               <TableRow>
                 <TableCell colSpan={6} className="h-32 text-center">
                   <Loader2 className="mx-auto h-5 w-5 animate-spin" />
+                  <span className="sr-only">{t("common.loading")}</span>
+                </TableCell>
+              </TableRow>
+            ) : isError ? (
+              <TableRow>
+                <TableCell colSpan={6} className="h-32 text-center text-destructive">
+                  <span role="alert">{t("mcpTokens.loadFailed")}</span>
                 </TableCell>
               </TableRow>
             ) : tokens.length === 0 ? (
               <TableRow>
                 <TableCell colSpan={6} className="h-32 text-center text-muted-foreground">
-                  暂无 API Token
+                  {t("mcpTokens.empty")}
                 </TableCell>
               </TableRow>
             ) : (
-              tokens.map((item: any) => (
+              tokens.map((item) => (
                 <TableRow key={item.id}>
                   <TableCell className="font-mono text-xs">{item.id}</TableCell>
                   <TableCell>
@@ -156,34 +185,34 @@ export function APITokenPage() {
                       <KeyRound className="h-4 w-4 text-muted-foreground" />
                       <div>
                         <div className="font-medium">{item.name}</div>
-                        <div className="text-xs text-muted-foreground">{item.description || "-"}</div>
+                        {item.description && <div className="text-xs text-muted-foreground">{item.description}</div>}
                       </div>
                     </div>
                   </TableCell>
                   <TableCell className="font-mono text-xs">{item.prefix || "-"}</TableCell>
                   <TableCell>
                     <div className="text-sm">{formatDateTime(item.lastUsedAt)}</div>
-                    <div className="text-xs text-muted-foreground">{item.lastUsedIp || "-"}</div>
+                    {item.lastUsedIp && <div className="text-xs text-muted-foreground">{item.lastUsedIp}</div>}
                   </TableCell>
                   <TableCell>
                     <div className="space-y-1">
                       <div className="text-sm">{formatDateTime(item.expiresAt)}</div>
                       {item.revokedAt ? (
-                        <Badge variant="destructive">已吊销</Badge>
+                        <Badge variant="destructive">{t("mcpTokens.revokedStatus")}</Badge>
                       ) : item.active === false ? (
-                        <Badge variant="outline">已失效</Badge>
+                        <Badge variant="outline">{t("mcpTokens.inactive")}</Badge>
                       ) : (
-                        <Badge variant="secondary">有效</Badge>
+                        <Badge variant="secondary">{t("mcpTokens.active")}</Badge>
                       )}
                     </div>
                   </TableCell>
                   <TableCell>
                     <div className="flex justify-end gap-1">
                       {editable && !item.revokedAt && item.active !== false ? (
-                        <Button variant="outline" size="sm" onClick={() => revokeMut.mutate(item.id)}>吊销</Button>
+                        <Button variant="outline" size="sm" onClick={() => revokeMut.mutate(item.id)}>{t("mcpTokens.revoke")}</Button>
                       ) : null}
                       {editable && (
-                        <Button variant="ghost" size="icon" className="hover:text-destructive" onClick={() => deleteMut.mutate(item.id)}>
+                        <Button variant="ghost" size="icon" className="hover:text-destructive" aria-label={t("mcpTokens.deleteNamed", { name: item.name })} onClick={() => deleteMut.mutate(item.id)}>
                           <Trash2 className="h-4 w-4" />
                         </Button>
                       )}
@@ -199,38 +228,39 @@ export function APITokenPage() {
 
       <Dialog open={dialogOpen} onOpenChange={setDialogOpen}>
         <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-2xl">
-          <DialogHeader><DialogTitle>新建 API Token</DialogTitle></DialogHeader>
+          <DialogHeader><DialogTitle>{t("mcpTokens.newToken")}</DialogTitle></DialogHeader>
           <div className="grid gap-4 md:grid-cols-2">
             <div className="grid gap-2">
-              <Label>名称</Label>
-              <Input value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} />
+              <Label htmlFor="token-name">{t("common.name")}</Label>
+              <Input id="token-name" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} />
             </div>
             {!isTenant && (
               <div className="grid gap-2 md:col-span-2">
-                <Label>描述</Label>
-                <Input value={form.description} onChange={(e) => setForm({ ...form, description: e.target.value })} />
+                <Label htmlFor="token-description">{t("common.description")}</Label>
+                <Input id="token-description" value={form.description} onChange={(e) => setForm({ ...form, description: e.target.value })} />
               </div>
             )}
             <div className="grid gap-2">
-              <Label>过期时间</Label>
-              <Input type="datetime-local" value={form.expiresAt} onChange={(e) => setForm({ ...form, expiresAt: e.target.value })} />
+              <Label htmlFor="token-expiry">{t("mcpTokens.expiresAt")}</Label>
+              <Input id="token-expiry" type="datetime-local" value={form.expiresAt} onChange={(e) => setForm({ ...form, expiresAt: e.target.value })} />
             </div>
             {createdToken ? (
               <div className="grid gap-2 md:col-span-2">
-                <Label>明文 Token</Label>
+                <Label htmlFor="token-value">{t("mcpTokens.value")}</Label>
                 <div className="flex gap-2">
-                  <Input readOnly className="font-mono text-xs" value={createdToken} />
-                  <Button variant="outline" size="icon" onClick={() => copy(createdToken)}>
+                  <Input id="token-value" readOnly className="font-mono text-xs" value={createdToken} />
+                  <Button variant="outline" size="icon" aria-label={t("mcpTokens.copy")} onClick={copyToken}>
                     <Copy className="h-4 w-4" />
                   </Button>
                 </div>
+                <p className="text-xs text-muted-foreground">{t("mcpTokens.saveOnce")}</p>
               </div>
             ) : null}
           </div>
           <DialogFooter>
-            <Button variant="outline" onClick={() => setDialogOpen(false)}>关闭</Button>
-            <Button onClick={() => createMut.mutate()} disabled={createMut.isPending || !!createdToken}>
-              {createMut.isPending ? "创建中..." : "创建"}
+            <Button variant="outline" onClick={() => setDialogOpen(false)}>{t("mcpTokens.close")}</Button>
+            <Button onClick={() => createMut.mutate()} disabled={createMut.isPending || !!createdToken || !form.name.trim()}>
+              {createMut.isPending ? t("mcpTokens.creating") : t("common.create")}
             </Button>
           </DialogFooter>
         </DialogContent>

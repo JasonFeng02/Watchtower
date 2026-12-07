@@ -145,7 +145,7 @@ export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
         { label: "租户管理", path: "/tenants" },
         { label: t("nav.sysManage"), path: "/sys" },
         { label: "安全治理", path: "/security-policies" },
-        { label: "API Token", path: "/api-tokens" },
+        { label: "MCP", path: "/api-tokens" },
         { label: "数据保留", path: "/retention" },
         { label: "配置版本", path: "/config-snapshots" },
         { label: t("nav.operationLogs"), path: "/operation-logs" },
@@ -155,7 +155,6 @@ export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
 
   const tenantLabels: Record<string, string> = {
     "/user": "租户成员",
-    "/api-tokens": "API Token",
     "/operation-logs": "操作日志",
   };
   const visibleNavGroups = isAdmin ? navGroups : navGroups.map(group => ({

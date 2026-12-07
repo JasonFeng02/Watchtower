@@ -1,4 +1,16 @@
 {
+  "mcpClient": {
+    "title": "MCP connection details",
+    "serverUrl": "MCP server URL",
+    "transport": "Transport",
+    "authHeader": "Authentication header",
+    "configExample": "JSON configuration example",
+    "configHelp": "For clients that use mcpServers, copy this example and replace <API_TOKEN> with your personal API token.",
+    "copyUrl": "Copy MCP server URL",
+    "copyConfig": "Copy JSON configuration example",
+    "copied": "Copied to clipboard",
+    "copyFailed": "Copy failed. Select the text and copy it manually."
+  },
   "license": {
     "baseEntitlement": "Base allowance",
     "permanent": "No expiry",
@@ -362,5 +374,33 @@
     "latency": "Latency (ms)",
     "loss": "Loss (%)",
     "successRate": "Success Rate (%)"
+  },
+  "mcpTokens": {
+    "newToken": "Create API token",
+    "refresh": "Refresh API token list",
+    "created": "API token created",
+    "createFailed": "Could not create the token",
+    "revoked": "Token revoked",
+    "revokeFailed": "Could not revoke the token",
+    "deleted": "Token deleted",
+    "deleteFailed": "Could not delete the token",
+    "loadFailed": "Could not load API tokens. Refresh to try again.",
+    "empty": "No API tokens",
+    "prefix": "Prefix",
+    "lastUsed": "Last used",
+    "expiryStatus": "Expiry / status",
+    "expiresAt": "Expires at",
+    "revokedStatus": "Revoked",
+    "inactive": "Inactive",
+    "active": "Active",
+    "revoke": "Revoke",
+    "deleteNamed": "Delete token {{name}}",
+    "value": "Token value",
+    "saveOnce": "This token is shown once. Copy and save it before closing.",
+    "copy": "Copy token",
+    "copied": "Token copied",
+    "copyFailed": "Copy failed. Select and copy the token manually.",
+    "close": "Close",
+    "creating": "Creating…"
   }
 }

@@ -55,7 +55,7 @@ services:
       - watchtower-server
 
   watchtower-clickhouse:
-    image: swr.cn-north-4.myhuaweicloud.com/ddn-k8s/docker.io/clickhouse/clickhouse-server:26.11.4.11
+    image: swr.cn-north-4.myhuaweicloud.com/ddn-k8s/docker.io/clickhouse/clickhouse-server:26.8.36.3
     logging:
       driver: "json-file"
       options:
