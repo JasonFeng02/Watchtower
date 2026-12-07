@@ -55,7 +55,7 @@ services:
       - watchtower-server
 
   watchtower-clickhouse:
-    image: clickhouse/clickhouse-server:25.8.33.6-alpine@sha256:87e0a5b72f5465b18eacca7c76850e7ff551c9795c50e451f5646299e5e24146
+    image: swr.cn-north-4.myhuaweicloud.com/ddn-k8s/docker.io/clickhouse/clickhouse-server:26.11.4.11
     logging:
       driver: "json-file"
       options:
@@ -146,7 +146,7 @@ services:
 
   watchtower-nats:
     user: "10001:10001"
-    image: nats:2.14.6-alpine@sha256:ad7a43eb7e3337c3c38ce5d784d1461791f95f730f252d2b25eee699752a0ca3
+    image: swr.cn-north-4.myhuaweicloud.com/ddn-k8s/docker.io/nats:2.15.1-alpine
     logging:
       driver: "json-file"
       options:
