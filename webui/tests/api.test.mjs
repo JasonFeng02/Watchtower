@@ -62,12 +62,14 @@ test('tenant navigation maps real platform sidebar leaves and denies platform UR
   const sidebar = await readFile(new URL('../src/components/layout/Sidebar.tsx', import.meta.url), 'utf8');
   const platform = new Set(Array.from(sidebar.slice(sidebar.indexOf("const navGroups"), sidebar.indexOf("const tenantLabels")).matchAll(/path: "\/([^"]+)"/g), m => m[1]));
   const tenant = Object.keys(tenantFeatures);
-  assert.equal(platform.size, 40);
+  assert.equal(platform.size, 41);
   assert.equal(tenant.length, 24);
   for (const feature of tenant) assert(platform.has(feature), feature);
   assert.deepEqual([...platform].filter(path => !tenant.includes(path)).sort(),
-    ['config-snapshots','diagnostics','incident-response','ipam','ipam-assets','ipam-overview','ipam-vlans','prober','retention','security-policies','site','site-profile','sys','tenants','timeline','topology']);
+    ['config-snapshots','diagnostics','incident-response','ipam','ipam-assets','ipam-overview','ipam-vlans','prober','retention','security-policies','site','site-profile','sys','sys/monitor','tenants','timeline','topology']);
   for (const role of ['User', 'Auditor']) {
+    assert.equal(canVisitWorkspacePath(role, '/sys/monitor'), false);
+    assert.equal(canVisitWorkspacePath(role, '/tenant/sys/monitor'), false);
     for (const path of ['/tenant/incident-response', '/tenant/timeline', '/incident-response', '/timeline', '/tenant/tenants', '/tenant/security-policies', '/tenant/retention']) {
       assert.equal(canVisitWorkspacePath(role, path), false);
     }
@@ -80,6 +82,7 @@ test('tenant navigation maps real platform sidebar leaves and denies platform UR
     }
   }
   assert.equal(homeForRole('Admin'), '/overview');
+  assert.equal(canVisitWorkspacePath('Admin', '/sys/monitor'), true);
   assert.equal(canVisitWorkspacePath('Admin', '/tenant/tasks'), false);
   assert.equal(canVisitWorkspacePath('Admin', '/tenants/2/tasks'), true);
 });

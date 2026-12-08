@@ -98,6 +98,7 @@
     "systemConfig": "系统配置",
     "userManage": "用户管理",
     "sysManage": "系统管理",
+    "systemMonitor": "系统监控",
     "operationLogs": "操作日志",
     "qualityOverview": "质量概览",
     "alertAction": "告警动作"

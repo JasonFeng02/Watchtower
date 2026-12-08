@@ -470,8 +470,23 @@ prepare_files() {
 # required runtime paths and migrate the two official application images.
 write_managed_override() {
   local output="$1" files="$2" quoted_app quoted_files
+  local monitor_mount="" monitor_service="" monitor_volume=""
   quoted_app="${APP_DIR//\'/\'\'}"
   quoted_files="${files//\'/\'\'}"
+  # Add the collector from the verified release to older project files. When
+  # already defined, pin only its image so Compose won't merge its arrays twice.
+  if grep -q '^  watchtower-container-monitor:$' "$STAGING_DIR/release/docker-compose.yaml"; then
+    monitor_mount='      - monitor-socket:/run/watchtower-monitor:ro'
+    monitor_volume=$'volumes:\n  monitor-socket:'
+    if grep -Eq '^[[:space:]]+watchtower-container-monitor:[[:space:]]*$' "$files/docker-compose.yaml"; then
+      monitor_service="  watchtower-container-monitor:
+    image: harbor.fung.tel/watchtower-public/watchtower-server:${VERSION}"
+    else
+      monitor_service="$(awk '/^  watchtower-container-monitor:$/ { found=1; print; next }
+        found && /^[^ ]|^  [^ ]/ { exit }
+        found { print }' "$STAGING_DIR/release/docker-compose.yaml")"
+    fi
+  fi
   cat > "$output" <<EOF
 services:
   watchtower-server:
@@ -483,6 +498,7 @@ services:
       NATS_PROBE_AUTH: "1"
       NATS_REQUIRE_PROBE_SUBJECTS: "1"
     volumes:
+${monitor_mount}
       - type: bind
         source: '${quoted_app}/nats-auth'
         target: /app/nats-auth
@@ -490,6 +506,7 @@ services:
         source: '${quoted_files}/bootstrap/prober-signed.tar.gz'
         target: /app/bootstrap/prober-signed.tar.gz
         read_only: true
+${monitor_service}
   watchtower-fe:
     image: harbor.fung.tel/watchtower-public/watchtower-fe:${VERSION}
   watchtower-nats:
@@ -511,6 +528,7 @@ services:
         source: '${quoted_app}/nats-auth'
         target: /etc/nats/auth
         read_only: true
+${monitor_volume}
 EOF
 }
 
@@ -1025,6 +1043,10 @@ rollback_deployment() {
   if [[ "$MODE" == install ]]; then
     (cd "$CONFIG_DIR" && compose down) >/dev/null 2>&1 || true
     restore_nats_data_ownership
+  else
+    # A pre-monitor version will not refer to this service after restoration.
+    # Earlier releases that include it will recreate their own collector on up.
+    compose rm -s -f watchtower-container-monitor >/dev/null 2>&1 || true
   fi
   for relative in docker-compose.yaml .env docker-compose.watchtower.yaml deploy/nats.conf deploy/nats-entrypoint.sh bootstrap/prober-signed.tar.gz; do
     rm -f "$CONFIG_DIR/$relative"

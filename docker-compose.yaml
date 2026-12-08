@@ -31,6 +31,7 @@ services:
       CONFIG_FILE: /app/data/config.json
       LISTEN_ADDR: ":3000"
     volumes:
+      - monitor-socket:/run/watchtower-monitor:ro
       - ${WATCHTOWER_DATA_DIR:-/data/watchtower}/server/data:/app/data
       - ${WATCHTOWER_DATA_DIR:-/data/watchtower}/nats-auth:/app/nats-auth
       - ./bootstrap/prober-signed.tar.gz:/app/bootstrap/prober-signed.tar.gz:ro
@@ -40,6 +41,26 @@ services:
         condition: service_healthy
       watchtower-nats:
         condition: service_started
+
+  watchtower-container-monitor:
+    image: harbor.fung.tel/watchtower-public/watchtower-server:${WATCHTOWER_VERSION:?Set a released WatchTower version}
+    entrypoint: ["/app/container-monitor"]
+    user: "0:10001"
+    network_mode: none
+    read_only: true
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: ["ALL"]
+    environment:
+      WATCHTOWER_COMPOSE_PROJECT: ${COMPOSE_PROJECT_NAME:?Missing Compose project name}
+    volumes:
+      - monitor-socket:/run/watchtower-monitor
+      - type: bind
+        source: ${WATCHTOWER_DOCKER_SOCKET:-/var/run/docker.sock}
+        target: /var/run/docker.sock
+        read_only: true
+        bind:
+          create_host_path: false
+    restart: always
 
   watchtower-fe:
     image: harbor.fung.tel/watchtower-public/watchtower-fe:${WATCHTOWER_VERSION:?Set a released WatchTower version}
@@ -165,3 +186,6 @@ services:
       - ./deploy/nats-entrypoint.sh:/usr/local/bin/nats-entrypoint.sh:ro
     entrypoint: ["/bin/sh", "/usr/local/bin/nats-entrypoint.sh"]
     command: ["nats-server", "--config", "/etc/nats/nats.conf"]
+
+volumes:
+  monitor-socket:

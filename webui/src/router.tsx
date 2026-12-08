@@ -42,6 +42,7 @@ const IPAMSummaryPage = lazyRouteComponent(() => import("@/pages/ipam/OverviewPa
 const VLANPage = lazyRouteComponent(() => import("@/pages/ipam/VLANPage"), "VLANPage");
 const UserPage = lazyRouteComponent(() => import("@/pages/system/UserPage"), "UserPage");
 const SysPage = lazyRouteComponent(() => import("@/pages/system/SysPage"), "SysPage");
+const SystemMonitorPage = lazyRouteComponent(() => import("@/pages/system/SystemMonitorPage"), "SystemMonitorPage");
 const OperationLogPage = lazyRouteComponent(() => import("@/pages/system/OperationLogPage"), "OperationLogPage");
 const ConfigSnapshotsPage = lazyRouteComponent(() => import("@/pages/system/ConfigSnapshotsPage"), "ConfigSnapshotsPage");
 const TimelinePage = lazyRouteComponent(() => import("@/pages/ops/TimelinePage"), "TimelinePage");
@@ -284,6 +285,11 @@ const sysRoute = createRoute({
     }
   },
 });
+const systemMonitorRoute = createRoute({
+  getParentRoute: () => layoutRoute,
+  path: "/sys/monitor",
+  component: SystemMonitorPage,
+});
 const operationLogRoute = createRoute({
   getParentRoute: () => layoutRoute,
   path: "/operation-logs",
@@ -467,6 +473,7 @@ const routeTree = rootRoute.addChildren([
     ipamAssetsRoute,
     userRoute,
     sysRoute,
+    systemMonitorRoute,
     operationLogRoute,
     configSnapshotsRoute,
     timelineRoute,

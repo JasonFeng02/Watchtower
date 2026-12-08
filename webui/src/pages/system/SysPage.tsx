@@ -799,7 +799,7 @@ export function SysPage() {
                 </p>
               )}
             </div>
-            <div className="flex gap-2 sm:pl-4">
+            <div className="flex flex-col gap-2 sm:flex-row sm:pl-4">
               <Button
                 variant="outline"
                 onClick={handleOpenUpgradeStatus}

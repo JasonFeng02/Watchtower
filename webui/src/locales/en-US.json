@@ -98,6 +98,7 @@
     "systemConfig": "System Config",
     "userManage": "Users",
     "sysManage": "System",
+    "systemMonitor": "System Monitor",
     "operationLogs": "Operation Logs",
     "qualityOverview": "Quality Overview",
     "alertAction": "Alert Actions"

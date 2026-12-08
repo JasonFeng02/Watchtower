@@ -144,6 +144,7 @@ export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
         { label: t("nav.userManage"), path: "/user" },
         { label: "租户管理", path: "/tenants" },
         { label: t("nav.sysManage"), path: "/sys" },
+        { label: t("nav.systemMonitor"), path: "/sys/monitor" },
         { label: "安全治理", path: "/security-policies" },
         { label: "MCP", path: "/api-tokens" },
         { label: "数据保留", path: "/retention" },
@@ -186,15 +187,15 @@ export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
         <SidebarGroup>
           <SidebarMenu>
             {visibleNavGroups.map((group) => {
-              const isActiveGroup = group.items.some((item) =>
-                isPathActive(item.path),
-              );
+              const activeItem = group.items
+                .filter(item => isPathActive(item.path))
+                .sort((a, b) => b.path.length - a.path.length)[0];
 
               return (
                 <Collapsible
                   key={group.label}
                   asChild
-                  defaultOpen={isActiveGroup}
+                  defaultOpen={Boolean(activeItem)}
                   className="group/collapsible"
                 >
                   <SidebarMenuItem>
@@ -208,12 +209,12 @@ export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
                     <CollapsibleContent>
                       <SidebarMenuSub>
                         {group.items.map((subItem) => {
-                          const isActive = isPathActive(subItem.path);
+                          const isActive = subItem === activeItem;
                           return (
                             <SidebarMenuSubItem key={subItem.path}>
                               {/* @ts-ignore Router issue */}
                               <SidebarMenuSubButton asChild isActive={isActive}>
-                                <Link to={subItem.path}>
+                                <Link to={subItem.path} activeOptions={{ exact: true }}>
                                   <span>{subItem.label}</span>
                                 </Link>
                               </SidebarMenuSubButton>
