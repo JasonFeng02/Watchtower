@@ -21,6 +21,9 @@ import {
 } from "lucide-react";
 
 import { PerformanceECharts } from "@/components/common/PerformanceECharts";
+import { TenantFilter } from "@/components/TenantFilter";
+import { useWorkspaceProbes } from "@/hooks/use-workspace-probes";
+import { useWorkspaceTasks } from "@/hooks/use-workspace-tasks";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader } from "@/components/ui/card";
@@ -288,11 +291,13 @@ function getTimeRangeHours(range: "1h" | "6h" | "24h") {
 function ProbeTaskTrendCard({
   task,
   probe,
+  tenantId,
   timeRange,
   refetchInterval,
 }: {
   task: any;
   probe: any;
+  tenantId: string;
   timeRange: "1h" | "6h" | "24h";
   refetchInterval: number | false;
 }) {
@@ -322,6 +327,7 @@ function ProbeTaskTrendCard({
       String(task?.id ?? ""),
       taskType,
       timeRange,
+      tenantId,
     ],
     queryFn: () => {
       const end = dayjs().valueOf();
@@ -331,6 +337,7 @@ function ProbeTaskTrendCard({
         {
           taskId: task.id,
           probeId: probe.id,
+          ...(tenantId ? { tenantId } : {}),
           start,
           end,
         },
@@ -555,8 +562,9 @@ export function ProbeOverviewPage() {
   const navigate = useNavigate();
   const search = useSearch({ strict: false }) as any;
   const queryClient = useQueryClient();
-  const { isTenant, routePrefix } = useWorkspace();
+  const { isAdmin, isTenant, routePrefix } = useWorkspace();
 
+  const [tenantId, setTenantId] = useState("");
   const [searchText, setSearchText] = useState("");
   const [typeFilter, setTypeFilter] = useState("all");
   const [timeRange, setTimeRange] = useState<"1h" | "6h" | "24h">("1h");
@@ -564,16 +572,10 @@ export function ProbeOverviewPage() {
   const deferredSearchText = useDeferredValue(searchText.trim().toLowerCase());
   const refetchIntervalMs = AUTO_REFRESH_MS;
 
-  const { data: tasksData, isLoading: tasksLoading, refetch: refetchTasks } = useQuery({
-    queryKey: ["tasks", isTenant ? "tenant" : "admin"],
-    queryFn: () => apiGet(isTenant ? "/tenant/tasks" : "/tasks"),
-    refetchInterval: refetchIntervalMs,
-  });
-  const { data: probesData = [], isLoading: probesLoading, refetch: refetchProbes } = useQuery({
-    queryKey: ["probes", isTenant ? "tenant" : "admin"],
-    queryFn: () => apiGet(isTenant ? "/tenant/probes" : "/prober"),
-    refetchInterval: refetchIntervalMs,
-  });
+  const { data: tasksData, isLoading: tasksLoading, refetch: refetchTasks } =
+    useWorkspaceTasks(isTenant, tenantId, refetchIntervalMs);
+  const { data: probesData, isLoading: probesLoading, refetch: refetchProbes } =
+    useWorkspaceProbes(isTenant, tenantId, refetchIntervalMs);
   const {
     data: adminProbeTasksData = [],
     isLoading: relationsLoading,
@@ -586,7 +588,7 @@ export function ProbeOverviewPage() {
   });
 
   const probeList = useMemo(() => {
-    return normalizeList(probesData).sort((a: any, b: any) => {
+    return [...normalizeList(probesData)].sort((a: any, b: any) => {
       return getProbeName(a, String(a?.id ?? "")).localeCompare(
         getProbeName(b, String(b?.id ?? "")),
         "zh-CN",
@@ -678,11 +680,12 @@ export function ProbeOverviewPage() {
     return [...ordered, ...extra];
   }, [probeTasks]);
 
+  const isLoading = tasksLoading || probesLoading || (!isTenant && relationsLoading);
   useEffect(() => {
-    if (typeFilter !== "all" && !taskTypeOptions.includes(typeFilter)) {
+    if (!isLoading && typeFilter !== "all" && !taskTypeOptions.includes(typeFilter)) {
       setTypeFilter("all");
     }
-  }, [taskTypeOptions, typeFilter]);
+  }, [isLoading, taskTypeOptions, typeFilter]);
 
   const filteredTasks = useMemo(() => {
     return probeTasks.filter((task: any) => {
@@ -711,16 +714,15 @@ export function ProbeOverviewPage() {
     }
   };
 
-  const isLoading = tasksLoading || probesLoading || (!isTenant && relationsLoading);
-
   return (
     <div className="page-shell overflow-hidden">
       <div className="page-header shrink-0 gap-3">
         <h2 className="page-title shrink-0 leading-9">{t("probeOverview.title")}</h2>
 
         <div className="page-toolbar min-w-0 flex-1 justify-end gap-3">
+          {isAdmin && <TenantFilter value={tenantId} onChange={setTenantId} />}
           <Select
-            value={selectedProbeId || undefined}
+            value={selectedProbeId}
             onValueChange={(value) =>
               navigate({
                 to: `${routePrefix}/probe-overview` as any,
@@ -827,6 +829,7 @@ export function ProbeOverviewPage() {
                   key={task.id}
                   task={task}
                   probe={selectedProbe}
+                  tenantId={tenantId}
                   timeRange={timeRange}
                   refetchInterval={refetchIntervalMs}
                 />

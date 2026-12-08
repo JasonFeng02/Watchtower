@@ -49,6 +49,9 @@ import {
   ChevronDown,
 } from "lucide-react";
 import { apiGet } from "@/lib/api";
+import { TenantFilter } from "@/components/TenantFilter";
+import { useWorkspaceProbes } from "@/hooks/use-workspace-probes";
+import { useWorkspaceTasks } from "@/hooks/use-workspace-tasks";
 import { useWorkspace } from "@/lib/workspace";
 import { normalizeTaskType } from "@/lib/taskType";
 import { formatByteRate } from "@/lib/rate";
@@ -643,17 +646,14 @@ export function LogsPage({
   const { t } = useTranslation();
   const search = useSearch({ strict: false }) as any;
   const qc = useQueryClient();
-  const { isTenant } = useWorkspace();
+  const { isAdmin, isTenant } = useWorkspace();
   const measurement = normalizeTaskType((Array.isArray(taskTypes) && taskTypes[0]) || "");
 
-  const { data: tasksData = [] } = useQuery({
-    queryKey: ["tasks", isTenant ? "tenant" : "admin"],
-    queryFn: () => apiGet(isTenant ? "/tenant/tasks" : "/tasks"),
-  });
-  const { data: probesData = [] } = useQuery({
-    queryKey: ["probes", isTenant ? "tenant" : "admin"],
-    queryFn: () => apiGet(isTenant ? "/tenant/probes" : "/prober"),
-  });
+  const initialTenantId = isAdmin ? String(search?.tenantId || "") : "";
+  const [filterTenant, setFilterTenant] = useState(initialTenantId);
+  const { data: tasksData = [] } = useWorkspaceTasks(isTenant, "");
+  const { data: probesData = [] } = useWorkspaceProbes(isTenant, "");
+  const { data: selectableProbes } = useWorkspaceProbes(isTenant, filterTenant);
   const { data: probeTasksData = [] } = useQuery({
     queryKey: ["probe-tasks"],
     queryFn: () => apiGet("/relation/prober-task"),
@@ -689,12 +689,12 @@ export function LogsPage({
 
   const taskList = useMemo(() => normalizeList(tasksData), [tasksData]);
   const selectableTaskList = useMemo(() => {
-    if (!Array.isArray(taskTypes) || taskTypes.length === 0) return taskList;
     const allowed = new Set(taskTypes.map((x) => normalizeTaskType(x)));
     return taskList.filter((task: any) =>
-      allowed.has(normalizeTaskType(task?.taskType)),
+      (!filterTenant || String(task.tenantId) === filterTenant) &&
+      (allowed.size === 0 || allowed.has(normalizeTaskType(task?.taskType))),
     );
-  }, [taskList, taskTypes]);
+  }, [taskList, taskTypes, filterTenant]);
   const probeList = useMemo(() => normalizeList(probesData), [probesData]);
   const probeTaskList = useMemo(
     () => normalizeList(probeTasksData),
@@ -702,6 +702,7 @@ export function LogsPage({
   );
 
   const [appliedFilters, setAppliedFilters] = useState({
+    tenantId: filterTenant,
     taskId: filterTask,
     probeId: filterProbe,
     status: filterStatus,
@@ -720,22 +721,23 @@ export function LogsPage({
       search?.endTime && dayjs(search.endTime).isValid()
         ? dayjs(search.endTime).format("YYYY-MM-DDTHH:mm")
         : "";
-    if (nextTask !== "all" || nextStart || nextEnd) {
-      if (nextTask !== "all") setFilterTask(nextTask);
-      if (nextStart) setStartDate(nextStart);
-      if (nextEnd) setEndDate(nextEnd);
-      setAppliedFilters((prev) => ({
-        ...prev,
-        taskId: nextTask !== "all" ? nextTask : prev.taskId,
-        start: nextStart ? dayjs(nextStart).valueOf() : prev.start,
-        end: nextEnd ? dayjs(nextEnd).valueOf() : prev.end,
-      }));
-      setPage(1);
-    }
-  }, [search?.taskId, search?.task_id, search?.startTime, search?.endTime]);
+    setFilterTenant(initialTenantId);
+    setFilterTask(nextTask);
+    if (nextStart) setStartDate(nextStart);
+    if (nextEnd) setEndDate(nextEnd);
+    setAppliedFilters((prev) => ({
+      ...prev,
+      tenantId: initialTenantId,
+      taskId: nextTask,
+      start: nextStart ? dayjs(nextStart).valueOf() : prev.start,
+      end: nextEnd ? dayjs(nextEnd).valueOf() : prev.end,
+    }));
+    setPage(1);
+  }, [initialTenantId, search?.taskId, search?.task_id, search?.startTime, search?.endTime]);
 
   const handleSearch = () => {
     setAppliedFilters({
+      tenantId: filterTenant,
       taskId: filterTask,
       probeId: filterProbe,
       status: filterStatus,
@@ -747,6 +749,7 @@ export function LogsPage({
   };
 
   const handleReset = () => {
+    setFilterTenant("");
     setFilterTask("all");
     setFilterProbe("all");
     setFilterStatus("all");
@@ -756,6 +759,7 @@ export function LogsPage({
     setStartDate(start);
     setEndDate(end);
     setAppliedFilters({
+      tenantId: "",
       taskId: "all",
       probeId: "all",
       status: "all",
@@ -768,6 +772,10 @@ export function LogsPage({
 
   const fetchParams = useMemo(() => {
     const params: Record<string, string | number> = isTenant ? {} : { ...search };
+    delete params.tenantId;
+    delete params.taskId;
+    delete params.task_id;
+    if (isAdmin && appliedFilters.tenantId) params.tenantId = appliedFilters.tenantId;
     if (appliedFilters.taskId !== "all") params.taskId = appliedFilters.taskId;
     if (appliedFilters.probeId !== "all")
       params.probeId = appliedFilters.probeId;
@@ -808,7 +816,7 @@ export function LogsPage({
       }
     }
     return params;
-  }, [search, appliedFilters, page, numericPageSize, customFilters, isTenant]);
+  }, [search, appliedFilters, page, numericPageSize, customFilters, isTenant, isAdmin]);
 
   const effectiveEndpoint =
     isTenant && measurement ? `/tenant/observability/logs/${measurement}` : endpoint;
@@ -909,10 +917,10 @@ export function LogsPage({
   const currentPage = Math.min(page, totalPages);
 
   useEffect(() => {
-    if (page !== currentPage) {
+    if (logsData && page !== currentPage) {
       setPage(currentPage);
     }
-  }, [page, currentPage]);
+  }, [logsData, page, currentPage]);
 
   useEffect(() => {
     setPageInput(String(currentPage));
@@ -952,6 +960,20 @@ export function LogsPage({
       <Card className="min-w-0 w-full bg-card shadow-sm">
         <CardContent className="p-3">
           <div className="grid grid-cols-1 gap-2.5 md:grid-cols-2 lg:grid-cols-5 xl:grid-cols-6 [&>*]:min-w-0">
+            {isAdmin && (
+              <TenantFilter
+                value={filterTenant}
+                label={t("logs.tenantOwnership")}
+                className="grid gap-1 [&>button]:w-full"
+                onChange={(value) => {
+                  setFilterTenant(value);
+                  if (value) {
+                    setFilterTask("all");
+                    setFilterProbe("all");
+                  }
+                }}
+              />
+            )}
             <div className="space-y-1">
               <Label className="text-xs font-semibold text-muted-foreground uppercase tracking-wider">
                 任务
@@ -981,7 +1003,7 @@ export function LogsPage({
                 </SelectTrigger>
                 <SelectContent>
                   <SelectItem value="all">选择探针 / 全部探针</SelectItem>
-                  {probeList.map((p: any) => (
+                  {normalizeList(selectableProbes).map((p: any) => (
                     <SelectItem key={p.id} value={String(p.id)}>
                       {getProbeName(p, String(p?.id ?? ""))}
                     </SelectItem>

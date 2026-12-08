@@ -19,6 +19,8 @@
     "invalid": "License invalid"
   },
   "common": {
+    "filterByTenant": "Filter by tenant",
+    "allTenants": "All tenants",
     "appName": "WatchTower",
     "save": "Save",
     "cancel": "Cancel",
@@ -102,6 +104,11 @@
     "operationLogs": "Operation Logs",
     "qualityOverview": "Quality Overview",
     "alertAction": "Alert Actions"
+  },
+  "statusPages": {
+    "createPlatformPage": "Add platform status page",
+    "private": "Private",
+    "linkedTasks": "Linked tasks: {{names}}"
   },
   "quality": {
     "topFailures": "Top Failures",
@@ -352,6 +359,7 @@
     }
   },
   "logs": {
+    "tenantOwnership": "Tenant",
     "title": "Log Query",
     "timeRange": "Time Range",
     "taskFilter": "Task Filter",

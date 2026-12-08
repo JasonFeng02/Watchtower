@@ -8,6 +8,10 @@ import { test } from 'node:test';
 const registry = 'https://registry.npmjs.org/-/npm/v1/security/audits/quick';
 const reset = `npm warn audit request to ${registry} failed, reason: read ECONNRESET
 npm error audit endpoint returned an error`;
+const tlsDisconnect = `npm warn audit request to ${registry} failed, reason: Client network socket disconnected before secure TLS connection was established
+npm error audit endpoint returned an error`;
+const invalidCertificate = `npm warn audit request to ${registry} failed, reason: certificate has expired
+npm error audit endpoint returned an error`;
 const denied = `npm warn audit 401 Unauthorized - POST ${registry}
 npm error audit endpoint returned an error`;
 const unavailable = `npm warn audit 503 Service Unavailable - POST ${registry}
@@ -21,6 +25,9 @@ node_modules/example-package
 1 high severity vulnerability`;
 
 const scenarios = [
+  { name: 'recovers from a disconnect before the registry TLS handshake', failures: [tlsDisconnect], status: 0, calls: 2 },
+  { name: 'blocks after three registry TLS disconnects', failures: [tlsDisconnect, tlsDisconnect, tlsDisconnect], status: 1, calls: 3 },
+  { name: 'blocks an expired registry certificate immediately', failures: [invalidCertificate], status: 1, calls: 1 },
   { name: 'recovers from a registry connection reset', failures: [reset], status: 0, calls: 2 },
   { name: 'blocks after three registry connection resets', failures: [reset, reset, reset], status: 1, calls: 3 },
   { name: 'blocks a high severity finding immediately', failures: [vulnerability], status: 1, calls: 1 },

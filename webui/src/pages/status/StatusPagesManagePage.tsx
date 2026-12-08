@@ -5,6 +5,7 @@ import { Activity, ExternalLink, Plus } from "lucide-react";
 import { toast } from "sonner";
 import { apiDelete, apiGet, apiPost, apiPut } from "@/lib/api";
 import { useWorkspace } from "@/lib/workspace";
+import { TenantFilter } from "@/components/TenantFilter";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -34,6 +35,14 @@ import {
 } from "@/components/ui/alert-dialog";
 
 export interface StatusGroup { id: number; name: string; slug: string; description: string; published: boolean; staleAfterSeconds: number; taskIds?: number[] }
+interface TenantStatusPageSummary {
+  id: number;
+  tenantId: number;
+  tenantName: string;
+  name: string;
+  description: string;
+  taskNames: string[];
+}
 const emptyGroup: StatusGroup = { id: 0, name: "", slug: "", description: "", published: false, staleAfterSeconds: 300, taskIds: [] };
 const healthStates: Record<string, string> = { healthy: "正常", failing: "失败", unknown: "暂无样本", disabled: "已停用", unavailable: "数据暂不可用" };
 
@@ -42,15 +51,27 @@ export function StatusPagesManagePage() {
   const qc = useQueryClient();
   const { isAdmin, isTenant, canWrite } = useWorkspace();
   const editable = isTenant ? canWrite : isAdmin;
+  const [tenantId, setTenantId] = useState("");
   const [form, setForm] = useState<StatusGroup | null>(null);
   const [deleting, setDeleting] = useState<StatusGroup | null>(null);
   const [healthTarget, setHealthTarget] = useState<StatusGroup | null>(null);
   const [requestError, setRequestError] = useState<{ title: string; message: string } | null>(null);
   const licenseRestricted = !!requestError && /授权/.test(requestError.message) && /超期|过期|超配/.test(requestError.message);
-  const query = useQuery({
-    queryKey: ["status-pages", isTenant ? "tenant" : "admin"],
-    queryFn: () => apiGet<StatusGroup[]>(isTenant ? "/tenant/status-pages" : "/status-pages"),
+  const tenantPagesQuery = useQuery({
+    queryKey: ["status-pages", "tenant"],
+    queryFn: () => apiGet<StatusGroup[]>("/tenant/status-pages"),
+    enabled: isTenant,
   });
+  const overviewQuery = useQuery({
+    queryKey: ["status-pages", "overview", tenantId],
+    queryFn: () => apiGet<{ platformPages: StatusGroup[]; tenantPages: TenantStatusPageSummary[] }>(
+      "/status-pages/overview", tenantId ? { tenantId } : undefined,
+    ),
+    enabled: isAdmin,
+  });
+  const query = isTenant ? tenantPagesQuery : overviewQuery;
+  const workspaceGroups = isTenant ? tenantPagesQuery.data : overviewQuery.data?.platformPages;
+  const privateGroups = isAdmin ? overviewQuery.data?.tenantPages : undefined;
   const tenantTasksQuery = useQuery({
     queryKey: ["tasks", "tenant"],
     queryFn: () => apiGet<Array<{ id: number; name: string }>>("/tenant/tasks"),
@@ -85,11 +106,21 @@ export function StatusPagesManagePage() {
     onError: (err: Error) => setRequestError({ title: "状态页面删除失败", message: err.message || "请求未能完成，请稍后重试。" }),
   });
   return <div className="page-shell space-y-6">
-    <header className="page-header"><div><h1 className="page-title">{t("nav.statusPages")}</h1></div>{editable && <Button onClick={() => setForm({ ...emptyGroup })}><Plus size={16} />新增状态页面</Button>}</header>
+    <header className="page-header">
+      <h1 className="page-title">{t("nav.statusPages")}</h1>
+      {editable && (
+        <div className="ml-auto flex min-w-0 max-w-full items-center gap-2">
+          <TenantFilter value={tenantId} onChange={setTenantId} className="min-w-0" />
+          <Button onClick={() => setForm({ ...emptyGroup })}>
+            <Plus size={16} />{isAdmin ? t("statusPages.createPlatformPage") : "新增状态页面"}
+          </Button>
+        </div>
+      )}
+    </header>
     {query.isLoading && <p>正在加载状态页面…</p>}
     {query.isError && <p role="alert" className="text-destructive">{query.error.message}</p>}
-    {query.data?.length === 0 && <Card className="p-10 text-center text-muted-foreground">暂无状态页面</Card>}
-    <div className="grid gap-4 lg:grid-cols-2">{query.data?.map((group) => <Card className="space-y-4 p-6" key={group.id}>
+    {query.isSuccess && !workspaceGroups?.length && !privateGroups?.length && <Card className="p-10 text-center text-muted-foreground">暂无状态页面</Card>}
+    <div className="grid gap-4 lg:grid-cols-2">{workspaceGroups?.map((group) => <Card className="space-y-4 p-6" key={group.id}>
       <div className="flex justify-between gap-4">
         <h2 className="font-semibold">{group.name}</h2>
         <Badge variant="outline">{isTenant ? "私有" : group.published ? "已发布" : "草稿"}</Badge>
@@ -107,6 +138,17 @@ export function StatusPagesManagePage() {
         {isTenant && <Button variant="outline" size="sm" onClick={() => setHealthTarget(group)}><Activity size={14} className="mr-1" />查看状态</Button>}
         {!isTenant && group.published && <Button variant="outline" size="sm" asChild><a href={`/status/${group.slug}`} target="_blank" rel="noreferrer"><ExternalLink size={14} />查看公开页</a></Button>}
         {editable && <><Button size="sm" variant="outline" onClick={() => setForm({ ...group, taskIds: group.taskIds || [] })}>编辑</Button><Button size="sm" variant="ghost" onClick={() => setDeleting(group)}>删除</Button></>}
+      </div>
+    </Card>)}
+    {privateGroups?.map((group) => <Card className="space-y-4 p-6" key={`tenant-${group.tenantId}-${group.id}`}>
+      <div className="flex justify-between gap-4">
+        <h2 className="font-semibold">{group.name}</h2>
+        <Badge variant="outline">{t("statusPages.private")}</Badge>
+      </div>
+      <div className="space-y-1 text-sm text-muted-foreground">
+        <p>{group.tenantName}</p>
+        {group.description && <p>{group.description}</p>}
+        <p>{t("statusPages.linkedTasks", { names: group.taskNames.join("、") || "—" })}</p>
       </div>
     </Card>)}</div>
     <Dialog open={!!form} onOpenChange={(open) => { if (!open) setForm(null); }}><DialogContent className="max-h-[90svh] overflow-y-auto"><DialogHeader><DialogTitle>{form?.id ? "编辑状态页面" : "新增状态页面"}</DialogTitle></DialogHeader>{form && <form className="space-y-4" onSubmit={(event) => { event.preventDefault(); save.mutate(form); }}>

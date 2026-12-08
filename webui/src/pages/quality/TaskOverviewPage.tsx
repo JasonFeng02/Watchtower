@@ -25,6 +25,9 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { apiGet } from "@/lib/api";
+import { TenantFilter } from "@/components/TenantFilter";
+import { useWorkspaceProbes } from "@/hooks/use-workspace-probes";
+import { useWorkspaceTasks } from "@/hooks/use-workspace-tasks";
 import { useWorkspace } from "@/lib/workspace";
 import { getTaskTypeLabel, normalizeTaskType } from "@/lib/taskType";
 import {
@@ -263,10 +266,12 @@ function toNumeric(value: any): number | undefined {
 
 function TaskHealthCard({
   task,
+  tenantId,
   probeMap,
   probeTaskMap,
 }: {
   task: any;
+  tenantId: string;
   probeMap: Map<string, any>;
   probeTaskMap: Map<string, any>;
 }) {
@@ -286,10 +291,11 @@ function TaskHealthCard({
     isLoading,
     isError,
   } = useQuery({
-    queryKey: ["task-health-raw", isTenant ? "tenant" : "admin", task.id, taskType],
+    queryKey: ["task-health-raw", isTenant ? "tenant" : "admin", task.id, taskType, tenantId],
     queryFn: () =>
       apiGet(metricEndpoint as string, {
         taskId: task.id,
+        ...(tenantId ? { tenantId } : {}),
         start,
         end,
         page: 1,
@@ -494,34 +500,27 @@ function TaskHealthCard({
 
 export function TaskOverviewPage() {
   const navigate = useNavigate();
-  const { isTenant, routePrefix } = useWorkspace();
+  const { isAdmin, isTenant, routePrefix } = useWorkspace();
+  const [tenantId, setTenantId] = useState("");
   const [viewMode, setViewMode] = useState<"list" | "card">("card");
   const [searchText, setSearchText] = useState("");
   const [typeFilter, setTypeFilter] = useState("all");
   const [dimensionFilter, setDimensionFilter] = useState("all");
 
-  const { data: tasks, isLoading, refetch } = useQuery({
-    queryKey: ["tasks", isTenant ? "tenant" : "admin"],
-    queryFn: () => apiGet(isTenant ? "/tenant/tasks" : "/tasks"),
-    refetchInterval: AUTO_REFRESH_MS,
-  });
-  const { data: probesData = [] } = useQuery({
-    queryKey: ["probes", isTenant ? "tenant" : "admin"],
-    queryFn: () => apiGet(isTenant ? "/tenant/probes" : "/prober"),
-    refetchInterval: AUTO_REFRESH_MS,
-  });
+  const { data: tasks, isLoading, refetch } = useWorkspaceTasks(isTenant, tenantId, AUTO_REFRESH_MS);
+  const { data: probesData } = useWorkspaceProbes(isTenant, tenantId, AUTO_REFRESH_MS);
   const { data: probeTasksData = [] } = useQuery({
     queryKey: ["probe-tasks"],
     queryFn: () => apiGet("/relation/prober-task"),
     enabled: !isTenant,
     refetchInterval: AUTO_REFRESH_MS,
   });
-  const { data: dimensions = [] } = useQuery({
+  const { data: dimensions = [], isLoading: dimensionsLoading } = useQuery({
     queryKey: ["dimensions", isTenant ? "tenant" : "admin"],
     queryFn: () => apiGet(isTenant ? "/tenant/dimensions" : "/dimensions"),
     refetchInterval: AUTO_REFRESH_MS,
   });
-  const { data: adminTaskDimensions = [] } = useQuery({
+  const { data: adminTaskDimensions = [], isLoading: taskDimensionsLoading } = useQuery({
     queryKey: ["task-dimensions"],
     queryFn: () => apiGet("/relation/task-dimension"),
     enabled: !isTenant,
@@ -558,11 +557,16 @@ export function TaskOverviewPage() {
     return map;
   }, [probeTasksData]);
 
-  const taskList = useMemo(() => {
-    if (Array.isArray(tasks)) return tasks;
-    if (Array.isArray((tasks as any)?.items)) return (tasks as any).items;
-    return [];
-  }, [tasks]);
+  const taskList = useMemo(() => normalizeList(tasks), [tasks]);
+  const dimensionOptions = useMemo(() => {
+    const options = normalizeList(dimensions);
+    if (!tenantId) return options;
+    const taskIds = new Set(taskList.map((task) => Number(task.id)));
+    const dimensionIds = new Set(normalizeList(taskDimensions)
+      .filter((rel) => taskIds.has(Number(rel.taskId)))
+      .map((rel) => Number(rel.dimensionId)));
+    return options.filter((dim) => dimensionIds.has(Number(dim.id)));
+  }, [dimensions, taskDimensions, taskList, tenantId]);
   const taskTypeOptions = useMemo(() => {
     const typeSet = new Set<string>();
     taskList.forEach((task: any) => {
@@ -577,10 +581,17 @@ export function TaskOverviewPage() {
   }, [taskList]);
 
   useEffect(() => {
-    if (typeFilter !== "all" && !taskTypeOptions.includes(typeFilter)) {
+    if (!isLoading && typeFilter !== "all" && !taskTypeOptions.includes(typeFilter)) {
       setTypeFilter("all");
     }
-  }, [taskTypeOptions, typeFilter]);
+  }, [isLoading, taskTypeOptions, typeFilter]);
+
+  useEffect(() => {
+    if (isLoading || dimensionsLoading || taskDimensionsLoading || dimensionFilter === "all") return;
+    if (!dimensionOptions.some((dimension) => String(dimension.id) === dimensionFilter)) {
+      setDimensionFilter("all");
+    }
+  }, [dimensionFilter, dimensionOptions, dimensionsLoading, isLoading, taskDimensionsLoading]);
 
   const filteredTasks =
     taskList.filter((task: any) => {
@@ -635,6 +646,7 @@ export function TaskOverviewPage() {
             />
           </div>
 
+          {isAdmin && <TenantFilter value={tenantId} onChange={setTenantId} />}
           <Select value={typeFilter} onValueChange={setTypeFilter}>
             <SelectTrigger className="h-9 w-[120px]">
               <SelectValue placeholder="类型" />
@@ -655,7 +667,7 @@ export function TaskOverviewPage() {
             </SelectTrigger>
             <SelectContent>
               <SelectItem value="all">全部维度</SelectItem>
-              {(Array.isArray(dimensions) ? dimensions : []).map((dim: any) => (
+              {dimensionOptions.map((dim: any) => (
                 <SelectItem key={dim.id} value={String(dim.id)}>
                   {dim.name}
                 </SelectItem>
@@ -753,6 +765,7 @@ export function TaskOverviewPage() {
                 <TaskHealthCard
                   key={task.id}
                   task={task}
+                  tenantId={tenantId}
                   probeMap={probeMap}
                   probeTaskMap={probeTaskMap}
                 />

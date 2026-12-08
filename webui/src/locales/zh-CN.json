@@ -19,6 +19,8 @@
     "invalid": "授权无效"
   },
   "common": {
+    "filterByTenant": "按租户筛选",
+    "allTenants": "全部租户",
     "appName": "WatchTower",
     "save": "保存",
     "cancel": "取消",
@@ -102,6 +104,11 @@
     "operationLogs": "操作日志",
     "qualityOverview": "质量概览",
     "alertAction": "告警动作"
+  },
+  "statusPages": {
+    "createPlatformPage": "新增平台状态页面",
+    "private": "私有",
+    "linkedTasks": "关联任务：{{names}}"
   },
   "quality": {
     "topFailures": "失败率排行",
@@ -352,6 +359,7 @@
     }
   },
   "logs": {
+    "tenantOwnership": "租户归属",
     "title": "日志查询",
     "timeRange": "时间范围",
     "taskFilter": "任务筛选",

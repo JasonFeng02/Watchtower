@@ -1,4 +1,5 @@
 import { StatusPageSelect } from "@/components/task/StatusPageSelect";
+import { TenantFilter } from "@/components/TenantFilter";
 import { useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
@@ -91,6 +92,7 @@ import {
 } from "@/lib/taskType";
 import { TablePagination } from "@/components/common/TablePagination";
 import { useTablePagination } from "@/hooks/use-table-pagination";
+import { useWorkspaceTasks } from "@/hooks/use-workspace-tasks";
 
 function getTaskParams(task: any): Record<string, any> {
   const raw = task?.params;
@@ -177,6 +179,7 @@ export function TaskScheduledPage() {
     number | null
   >(null);
   const [searchQuery, setSearchQuery] = useState("");
+  const [tenantId, setTenantId] = useState("");
   const [statusFilter, setStatusFilter] = useState("all");
   const [typeFilter, setTypeFilter] = useState("all");
   const [dimensionFilter, setDimensionFilter] = useState("all");
@@ -197,10 +200,7 @@ export function TaskScheduledPage() {
   const [publication, setPublication] = useState({ enabled: false, ids: [] as number[], name: "" });
   const [params, setParams] = useState<any>(defaultParams["ping"]);
 
-  const { data: tasks = [], isLoading } = useQuery({
-    queryKey: ["tasks", isTenant ? "tenant" : "admin"],
-    queryFn: () => apiGet(isTenant ? "/tenant/tasks" : "/tasks"),
-  });
+  const { data: tasks = [], isLoading } = useWorkspaceTasks(isTenant, tenantId);
 
   const { data: probeTasks = [] } = useQuery({
     queryKey: ["probe-tasks"],
@@ -647,7 +647,7 @@ export function TaskScheduledPage() {
             </Badge>
           )}
         </div>
-        <div className="flex items-center space-x-3">
+        <div className="page-toolbar">
           <Tooltip>
             <TooltipTrigger asChild>
               <Button
@@ -662,6 +662,14 @@ export function TaskScheduledPage() {
             <TooltipContent>刷新</TooltipContent>
           </Tooltip>
 
+          <TenantFilter
+            value={tenantId}
+            onChange={(id) => {
+              setTenantId(id);
+              setPage(1);
+              setSelectedTaskIds([]);
+            }}
+          />
           <Select value={statusFilter} onValueChange={setStatusFilter}>
             <SelectTrigger className="w-32">
               <SelectValue placeholder="全部状态" />
@@ -1079,6 +1087,7 @@ export function TaskScheduledPage() {
                                       to: `${routePrefix}/logs/${tt}` as any,
                                       search: {
                                         task_id: String(task.id),
+                                        ...(tenantId ? { tenantId } : {}),
                                         startTime: start.format("YYYY-MM-DD HH:mm:ss"),
                                         endTime: end.format("YYYY-MM-DD HH:mm:ss"),
                                       } as any,

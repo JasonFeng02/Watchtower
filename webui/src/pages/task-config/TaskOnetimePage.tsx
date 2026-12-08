@@ -95,6 +95,8 @@ import {
 } from "@/lib/taskType";
 import { TablePagination } from "@/components/common/TablePagination";
 import { useTablePagination } from "@/hooks/use-table-pagination";
+import { useWorkspaceTasks } from "@/hooks/use-workspace-tasks";
+import { TenantFilter } from "@/components/TenantFilter";
 
 const LOG_ROUTE_BY_TASK_TYPE: Record<string, string> = {
   ping: "/logs/ping",
@@ -180,6 +182,7 @@ export function TaskOnetimePage() {
   const [filterType, setFilterType] = useState<string>("all");
   const [filterDimension, setFilterDimension] = useState<string>("all");
   const [searchName, setSearchName] = useState("");
+  const [tenantId, setTenantId] = useState("");
   const [selectedTaskIds, setSelectedTaskIds] = useState<number[]>([]);
   const [deleteTaskTarget, setDeleteTaskTarget] = useState<any | null>(null);
   const [batchDeleteOpen, setBatchDeleteOpen] = useState(false);
@@ -224,10 +227,7 @@ export function TaskOnetimePage() {
     data: rawTasks,
     isLoading,
     refetch,
-  } = useQuery({
-    queryKey: ["tasks", isTenant ? "tenant" : "admin"],
-    queryFn: () => apiGet(isTenant ? "/tenant/tasks" : "/tasks"),
-  });
+  } = useWorkspaceTasks(isTenant, tenantId);
 
   const { data: probes } = useQuery({
     queryKey: ["probes", "admin"],
@@ -678,6 +678,7 @@ export function TaskOnetimePage() {
       to: `${routePrefix}${targetPath}` as string,
       search: {
         task_id: taskId.toString(),
+        ...(tenantId ? { tenantId } : {}),
         startTime: start.format("YYYY-MM-DD HH:mm:ss"),
         endTime: end.format("YYYY-MM-DD HH:mm:ss"),
       } as Record<string, string>,
@@ -769,7 +770,7 @@ export function TaskOnetimePage() {
           )}
         </div>
 
-        <div className="flex items-center space-x-3">
+        <div className="page-toolbar">
           <TooltipProvider>
             <Tooltip>
               <TooltipTrigger asChild>
@@ -788,6 +789,14 @@ export function TaskOnetimePage() {
             </Tooltip>
           </TooltipProvider>
 
+          <TenantFilter
+            value={tenantId}
+            onChange={(id) => {
+              setTenantId(id);
+              setPage(1);
+              setSelectedTaskIds([]);
+            }}
+          />
           <Select value={filterEnabled} onValueChange={setFilterEnabled}>
             <SelectTrigger className="h-9 w-32">
               <SelectValue placeholder="全部状态" />
