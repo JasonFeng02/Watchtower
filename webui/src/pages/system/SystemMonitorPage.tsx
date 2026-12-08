@@ -119,10 +119,7 @@ function Metric({ label, value, unit }: { label: string; value: string; unit?: s
   );
 }
 
-const databaseService = "watchtower-clickhouse";
-
 function containerLabel(item: ContainerStats) {
-  if (item.service === databaseService) return "数据库";
   return item.name || item.service || item.id.slice(0, 12);
 }
 
@@ -134,7 +131,7 @@ function ContainerView({ history, current, end }: {
   const instances = trends.map(({ item }) => item);
   const theme = chartTheme();
   const serviceColors: Record<string, string> = {
-    [databaseService]: theme.chart2, "watchtower-server": theme.chart3,
+    "watchtower-clickhouse": theme.chart2, "watchtower-server": theme.chart3,
     "watchtower-fe": theme.chart1, "watchtower-nats": theme.chart4, "watchtower-container-monitor": theme.chart5,
   };
   const names = instances.map(containerLabel);
@@ -170,9 +167,7 @@ function ContainerView({ history, current, end }: {
           <TableBody>
             {items.map(item => <TableRow key={item.id}>
               <TableCell><div className="font-medium">{containerLabel(item)}</div>
-                {item.service === databaseService
-                  ? <div className="text-xs text-muted-foreground">{item.id.slice(0, 12)}</div>
-                  : item.service && item.service !== item.name && <div className="text-xs text-muted-foreground">{item.service}</div>}
+                {item.service && item.service !== item.name && <div className="text-xs text-muted-foreground">{item.service}</div>}
               </TableCell>
               <TableCell>{item.state === "running" ? "运行中" : item.state || "—"}</TableCell>
               <TableCell className="text-right tabular-nums">{item.cpuPercent == null ? "—" : numberText(item.cpuPercent) + "%"}</TableCell>
