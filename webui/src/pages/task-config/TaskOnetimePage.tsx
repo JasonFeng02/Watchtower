@@ -403,7 +403,7 @@ export function TaskOnetimePage() {
       const created = await submitIntent("/tenant/tasks", payload);
       const taskId = Number(created?.id);
       if (taskId > 0) {
-        await bindTaskToTenantCatalog("dimensions", dimensions, dimensionIds, taskId);
+        await bindTaskToTenantCatalog("dimensions", dimensionIds, taskId);
       }
       return created;
     },

@@ -2,7 +2,7 @@ import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import dayjs from "dayjs";
 import { Button } from "@/components/ui/button";
-import { buildErrorColumns, LogsPage, MtrDetailDialog, renderStatus } from "./shared";
+import { buildErrorColumns, buildIpLocationColumns, LogsPage, MtrDetailDialog, renderMonoText, renderStatus } from "./shared";
 
 export function MtrLogsPage() {
   const { t } = useTranslation();
@@ -27,6 +27,8 @@ export function MtrLogsPage() {
           { key: "__taskName", label: "任务名称", render: (v: string) => v || "-" },
           { key: "__probeName", label: "探针", render: (v: string) => v || "-" },
           { key: "__targetAddress", label: "目标地址" },
+          { key: "targetIp", label: t("alert.fields.targetIp"), render: renderMonoText },
+          ...buildIpLocationColumns(t),
           { key: "tracertHops", label: "经过跳数", render: (v: number) => <span className="font-mono text-xs">{v} 跳</span> },
           {
             key: "resultCode",
@@ -43,11 +45,11 @@ export function MtrLogsPage() {
           {
             key: "__detail",
             label: "链路图表",
-            render: (_: any, row: any) => (
+            render: (_: any, row: any) => row.tracertList?.length && row.tracertList !== "[]" ? (
               <Button size="sm" variant="outline" onClick={() => setActiveRow(row)}>
                 查看图表
               </Button>
-            ),
+            ) : "-",
           },
         ]}
       />

@@ -1,6 +1,6 @@
 import { useTranslation } from "react-i18next";
 import dayjs from "dayjs";
-import { buildErrorColumns, LogsPage, renderStatus } from "./shared";
+import { buildErrorColumns, buildIpLocationColumns, LogsPage, renderMonoText, renderStatus } from "./shared";
 
 export function SqlLogsPage() {
   const { t } = useTranslation();
@@ -34,6 +34,8 @@ export function SqlLogsPage() {
         { key: "__taskName", label: "任务名称", render: (v: string) => v || "-" },
         { key: "__probeName", label: "探针", render: (v: string) => v || "-" },
         { key: "__targetAddress", label: "目标地址" },
+        { key: "targetIp", label: t("alert.fields.targetIp"), widthClass: "min-w-[160px]", render: renderMonoText },
+        ...buildIpLocationColumns(t),
         { key: "databaseType", label: "数据库类型" },
         { key: "host", label: "主机" },
         { key: "port", label: "端口", render: (v: number) => <span className="font-mono text-xs">{v}</span> },

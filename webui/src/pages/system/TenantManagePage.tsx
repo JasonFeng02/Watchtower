@@ -2,6 +2,7 @@ import { useState, type FormEvent } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { TenantLegacyClaim } from "./TenantLegacyClaim";
+import { TenantIdentifierField } from "@/components/TenantIdentifierField";
 import { Link } from "@tanstack/react-router";
 import { apiGet, apiPost, apiPut } from "@/lib/api";
 import { taskAllocationRange, usesSharedTaskQuota, type TenantCapacity } from "@/lib/tenantQuota";
@@ -17,6 +18,7 @@ import { Table, TableHeader, TableRow, TableHead, TableBody, TableCell } from "@
 export interface Tenant {
   id: number;
   name: string;
+  identifier: string;
   enabled: boolean;
   maxTasks: number;
   quotaVersion?: number;
@@ -50,6 +52,7 @@ function TenantForm({ tenant, capacity, onClose }: { tenant: Tenant; capacity: T
     mutationFn: () => {
       const payload = {
         name: form.name.trim(), enabled: form.enabled, maxTasks: Number(taskQuota), probeIds: form.probeIds,
+        ...(!tenant.id || form.identifier !== tenant.identifier ? { identifier: form.identifier } : {}),
         maxProbes: form.maxProbes ?? 0, maxBoundProbesPerTask: form.maxBoundProbesPerTask ?? 0,
         minTaskIntervalSeconds: form.minTaskIntervalSeconds ?? 0,
         targetCidrs: cidrs.split(/[\s,，]+/).filter(Boolean),
@@ -59,6 +62,7 @@ function TenantForm({ tenant, capacity, onClose }: { tenant: Tenant; capacity: T
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ["tenants"] });
       qc.invalidateQueries({ queryKey: ["/tenants/" + tenant.id] });
+      qc.invalidateQueries({ queryKey: ["status-pages", "overview"] });
       toast.success("租户已保存");
       onClose();
     },
@@ -75,6 +79,7 @@ function TenantForm({ tenant, capacity, onClose }: { tenant: Tenant; capacity: T
           <div className="grid gap-2"><Label htmlFor="tenant-name">租户名称</Label>
             <Input id="tenant-name" required value={form.name} onChange={e => setForm({ ...form, name: e.target.value })} />
           </div>
+          <TenantIdentifierField value={form.identifier} onChange={identifier => setForm({ ...form, identifier })} />
           <div className="grid gap-2"><Label htmlFor="tenant-quota">分配任务名额</Label>
             <Input id="tenant-quota" type="number" required min={range.used} max={range.max} step={1} value={taskQuota}
               onChange={e => setTaskQuota(e.target.value)} />
@@ -130,7 +135,7 @@ export function TenantManagePage() {
     <div className="page-shell">
       <div className="page-header">
         <h2 className="page-title">租户管理</h2>
-        <Button disabled={!capacity.data} onClick={() => setSelected({ id: 0, name: "", enabled: true, maxTasks: 0, probeIds: [] })}>新建租户</Button>
+        <Button disabled={!capacity.data} onClick={() => setSelected({ id: 0, name: "", identifier: "", enabled: true, maxTasks: 0, probeIds: [] })}>新建租户</Button>
       </div>
       {capacity.error && <p role="alert" className="text-destructive">无法读取实例额度 · {capacity.error.message} <Button variant="outline" size="sm" onClick={() => capacity.refetch()}>重试</Button></p>}
       {capacity.data && <section className="rounded-lg border p-4">
@@ -154,7 +159,7 @@ export function TenantManagePage() {
             {tenants.isLoading || tenants.error || !tenants.data?.length ?
               <TableRow><TableCell colSpan={5} className="py-8 text-center">{tenants.error?.message || (tenants.isLoading ? "加载中…" : "暂无租户")}</TableCell></TableRow> :
               tenants.data.map(tenant => <TableRow key={tenant.id}>
-                <TableCell className="font-medium">{tenant.name}</TableCell><TableCell>{tenant.enabled ? "启用" : "停用"}</TableCell>
+                <TableCell className="font-medium">{tenant.name}<div className="text-xs text-muted-foreground">{tenant.identifier}</div></TableCell><TableCell>{tenant.enabled ? "启用" : "停用"}</TableCell>
                 <TableCell>{tenant.probeIds?.length || 0}</TableCell><TableCell>
                   {capacity.data?.tenants.find(entry => entry.id === tenant.id)?.usedTasks ?? "—"} / {usesSharedTaskQuota(tenant) ? "共享余量" : tenant.maxTasks}
                 </TableCell>

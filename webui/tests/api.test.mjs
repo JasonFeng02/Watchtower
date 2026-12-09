@@ -43,6 +43,16 @@ test('invalid login displays server error without a redirect', async () => {
   await assert.rejects(apiPost('/auth/login', {}), /用户名或密码错误/);
   assert.equal(window.location.href, '/status/example-a');
 });
+test('authenticated uploads let fetch generate the multipart boundary', async () => {
+  localStorage.setItem('wt-auth', JSON.stringify({ state: { user: { roleType: 'Admin' } } }));
+  const body = new FormData();
+  body.append('file', new Blob(['mmdb']), 'GeoLite2-City.mmdb');
+  await api('/sys/ipdb/city/upload', { method: 'POST', body });
+  assert.equal(calls[0].options.headers.Authorization, 'Bearer expired-token');
+  const request = new Request('http://localhost' + calls[0].url, calls[0].options);
+  assert.match(request.headers.get('content-type'), /^multipart\/form-data; boundary=/);
+  assert.equal((await request.formData()).get('file').name, 'GeoLite2-City.mmdb');
+});
 test('anonymous status requests ignore stale credentials', async () => {
   await api('/public/status/example-a', { anonymous: true });
   assert.equal(calls[0].options.headers.Authorization, undefined);

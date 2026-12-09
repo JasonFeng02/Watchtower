@@ -11,10 +11,11 @@ interface TenantFilterProps {
   value: string;
   onChange: (tenantId: string) => void;
   label?: string;
+  defaultLabel?: string;
   className?: string;
 }
 
-export function TenantFilter({ value, onChange, label, className }: TenantFilterProps) {
+export function TenantFilter({ value, onChange, label, defaultLabel, className }: TenantFilterProps) {
   const { t } = useTranslation();
   const id = useId();
   const { isAdmin } = useWorkspace();
@@ -33,7 +34,7 @@ export function TenantFilter({ value, onChange, label, className }: TenantFilter
           <SelectValue />
         </SelectTrigger>
         <SelectContent>
-          <SelectItem value="all">{t("common.allTenants")}</SelectItem>
+          <SelectItem value="all">{defaultLabel ?? t("common.allTenants")}</SelectItem>
           {tenants.data?.map((tenant) => (
             <SelectItem key={tenant.id} value={String(tenant.id)}>{tenant.name}</SelectItem>
           ))}

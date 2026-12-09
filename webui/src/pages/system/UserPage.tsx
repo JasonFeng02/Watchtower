@@ -50,6 +50,7 @@ import { useWorkspace } from "@/lib/workspace";
 import { useAuthStore } from "@/stores";
 import { toast } from "sonner";
 import { TablePagination } from "@/components/common/TablePagination";
+import { TenantIdentifierField } from "@/components/TenantIdentifierField";
 import { useTablePagination } from "@/hooks/use-table-pagination";
 
 import type { Tenant } from "@/pages/system/TenantManagePage";
@@ -343,6 +344,7 @@ export function UserPage() {
     queryFn: () =>
       apiGet<{
         name: string;
+        identifier: string;
         usedTasks: number;
         assignedProbes: number;
         limits: {
@@ -353,6 +355,16 @@ export function UserPage() {
         };
       }>("/tenant/profile"),
     enabled: isTenant && isAccountView,
+  });
+
+  const [identifierDraft, setIdentifierDraft] = useState<string | null>(null);
+  const saveIdentifier = useMutation({
+    mutationFn: (identifier: string) => apiPut("/tenant/profile/identifier", { identifier }),
+    onSuccess: async () => {
+      await qc.invalidateQueries({ queryKey: ["tenant", "profile"] });
+      setIdentifierDraft(null);
+      toast.success("租户标识符已保存");
+    },
   });
 
   const createMut = useMutation({
@@ -772,6 +784,20 @@ export function UserPage() {
                       </div>
                     ))}
                   </dl>
+                  {canWrite ? (
+                    <form className="mt-4 grid max-w-md gap-3" onSubmit={event => {
+                      event.preventDefault();
+                      if (identifierDraft !== null) saveIdentifier.mutate(identifierDraft);
+                    }}>
+                      <TenantIdentifierField value={identifierDraft ?? tenantProfile.data.identifier} onChange={setIdentifierDraft} />
+                      {saveIdentifier.error && <p role="alert" className="text-sm text-destructive">{saveIdentifier.error.message}</p>}
+                      <Button className="w-fit" disabled={saveIdentifier.isPending || identifierDraft === null || identifierDraft === tenantProfile.data.identifier}>
+                        保存标识符
+                      </Button>
+                    </form>
+                  ) : (
+                    <p className="mt-4 text-sm">租户标识符 · {tenantProfile.data.identifier}</p>
+                  )}
                 </CardContent>
               </Card>
             )}

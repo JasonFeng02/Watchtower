@@ -1,6 +1,6 @@
 import { useTranslation } from "react-i18next";
 import dayjs from "dayjs";
-import { buildErrorColumns, LogsPage, renderLongText, renderStatus } from "./shared";
+import { buildErrorColumns, buildIpLocationColumns, LogsPage, renderLongText, renderStatus } from "./shared";
 
 export function PingLogsPage() {
   const { t } = useTranslation();
@@ -40,6 +40,7 @@ export function PingLogsPage() {
           widthClass: "min-w-[220px]",
           render: renderLongText,
         },
+        ...buildIpLocationColumns(t),
         {
           key: "resultCode",
           label: "状态",

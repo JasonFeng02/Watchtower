@@ -1,6 +1,6 @@
 import { useTranslation } from "react-i18next";
 import dayjs from "dayjs";
-import { buildErrorColumns, LogsPage, renderStatus } from "./shared";
+import { buildErrorColumns, buildIpLocationColumns, LogsPage, renderMonoText, renderStatus } from "./shared";
 import { formatByteRate } from "@/lib/rate";
 
 export function FileDownloadLogsPage() {
@@ -50,6 +50,8 @@ export function FileDownloadLogsPage() {
         { key: "__taskName", label: "任务名称", render: (v: string) => v || "-" },
         { key: "__probeName", label: "探针", render: (v: string) => v || "-" },
         { key: "__targetAddress", label: "目标地址" },
+        { key: "targetIp", label: t("alert.fields.targetIp"), widthClass: "min-w-[160px]", render: renderMonoText },
+        ...buildIpLocationColumns(t),
         {
           key: "resultCode",
           label: "状态",

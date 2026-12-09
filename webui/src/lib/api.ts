@@ -45,7 +45,7 @@ export async function api<T = any>(
   }
 
   const headers: Record<string, string> = {
-    "Content-Type": "application/json",
+    ...(init.body instanceof FormData ? {} : { "Content-Type": "application/json" }),
     ...(init.headers as Record<string, string>),
   };
 

@@ -366,6 +366,7 @@ const retentionRoute = createRoute({
   },
 });
 
+const publicTenantStatusRoute = createRoute({ getParentRoute: () => rootRoute, path: "/status/$tenantIdentifier/$slug", component: StatusPage });
 const publicStatusRoute = createRoute({ getParentRoute: () => rootRoute, path: "/status/$slug", component: StatusPage });
 const tenantOverviewRoute = createRoute({ getParentRoute: () => layoutRoute, path: "/tenant/overview", component: OverviewPage });
 const tenantTaskOverviewRoute = createRoute({ getParentRoute: () => layoutRoute, path: "/tenant/task-overview", component: TaskOverviewPage });
@@ -408,6 +409,7 @@ const statusManageRoute = createRoute({ getParentRoute: () => layoutRoute, path:
 const routeTree = rootRoute.addChildren([
   indexRoute,
   publicStatusRoute,
+  publicTenantStatusRoute,
   layoutRoute.addChildren([
     tenantOverviewRoute,
     tenantTaskOverviewRoute,

@@ -1,6 +1,6 @@
 import { useTranslation } from "react-i18next";
 import dayjs from "dayjs";
-import { buildErrorColumns, LogsPage, renderLongText, renderMonoText, renderStatus } from "./shared";
+import { buildErrorColumns, buildIpLocationColumns, LogsPage, renderLongText, renderMonoText, renderStatus } from "./shared";
 
 export function HttpLogsPage() {
   const { t } = useTranslation();
@@ -72,10 +72,11 @@ export function HttpLogsPage() {
         },
         {
           key: "targetIp",
-          label: "目标IP",
+          label: t("alert.fields.targetIp"),
           widthClass: "min-w-[160px]",
           render: renderMonoText,
         },
+        ...buildIpLocationColumns(t),
         {
           key: "resultCode",
           label: "状态",

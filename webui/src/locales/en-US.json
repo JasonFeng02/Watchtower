@@ -359,6 +359,13 @@
     }
   },
   "logs": {
+    "ipCountry": "IP country/region",
+    "ipRegion": "IP state/province",
+    "ipCity": "IP city",
+    "ipIsp": "Network organization (ASN)",
+    "dnsAnswers": "A/AAAA answers",
+    "dnsAnswerDetails": "View location for each answer",
+    "dnsFirstAnswerField": "First answer · {{field}}",
     "tenantOwnership": "Tenant",
     "title": "Log Query",
     "timeRange": "Time Range",
@@ -366,6 +373,7 @@
     "probeFilter": "Probe Filter"
   },
   "dimension": {
+    "platformDimensions": "Platform dimensions",
     "title": "Dimension Management",
     "newDimension": "New Dimension",
     "editDimension": "Edit Dimension",

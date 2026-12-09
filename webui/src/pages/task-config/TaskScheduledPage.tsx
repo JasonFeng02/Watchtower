@@ -283,8 +283,8 @@ export function TaskScheduledPage() {
       const created = await submitIntent("/tenant/tasks", payload);
       const taskId = Number(created?.id);
       if (taskId > 0) {
-        await bindTaskToTenantCatalog("dimensions", dimensions, dimensionIds, taskId);
-        await bindTaskToTenantCatalog("status-pages", tenantStatusPages, statusPageIds, taskId);
+        await bindTaskToTenantCatalog("dimensions", dimensionIds, taskId);
+        await bindTaskToTenantCatalog("status-pages", statusPageIds, taskId);
       }
       return created;
     },
@@ -322,6 +322,7 @@ export function TaskScheduledPage() {
       if (data.cron !== undefined) payload.cron = String(data.cron).trim();
       if (data.enabled !== undefined) payload.enabled = !!data.enabled;
       if (data.params !== undefined) payload.params = data.params;
+      if (data.statusPageName !== undefined) payload.statusPageName = data.statusPageName;
       const updated = await apiPut(`/tenant/tasks/${id}`, payload);
       if (Array.isArray(dimensionIds)) {
         await syncTaskTenantCatalog("dimensions", dimensions, dimensionIds, id);
@@ -452,9 +453,9 @@ export function TaskScheduledPage() {
     const errs: string[] = [];
     if (
       publication.enabled &&
-      (!publication.ids.length || (!isTenant && !publication.name.trim()))
+      (!publication.ids.length || !publication.name.trim())
     ) {
-      errs.push(isTenant ? "请选择状态页面" : "请选择状态页面并填写公开展示名称");
+      errs.push("请选择状态页面并填写公开展示名称");
     }
     if (!form.name) errs.push("请输入任务名称");
     if (!form.cron) errs.push("请输入执行频率(Cron)");
@@ -491,10 +492,10 @@ export function TaskScheduledPage() {
 
     if (
       publication.enabled &&
-      (!publication.ids.length || (!isTenant && !publication.name.trim()))
+      (!publication.ids.length || !publication.name.trim())
     ) {
       setValidationErrors([
-        isTenant ? "请选择状态页面" : "请选择状态页面并填写公开展示名称",
+        "请选择状态页面并填写公开展示名称",
       ]);
       return;
     }
@@ -510,6 +511,7 @@ export function TaskScheduledPage() {
         params: normalizeTaskParams(form.taskType, params),
         dimensionIds: selectedDimensionIds,
         statusPageIds: publication.enabled ? publication.ids : [],
+        statusPageName: publication.name.trim(),
       };
       if (editingTask) {
         const { taskType: _tt, mode: _m, ...updatePayload } = payload;

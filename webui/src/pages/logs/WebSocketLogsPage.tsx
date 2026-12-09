@@ -1,6 +1,6 @@
 import { useTranslation } from "react-i18next";
 import dayjs from "dayjs";
-import { buildErrorColumns, LogsPage, renderLongText, renderMonoText, renderStatus } from "./shared";
+import { buildErrorColumns, buildIpLocationColumns, LogsPage, renderLongText, renderMonoText, renderStatus } from "./shared";
 
 const MODE_LABELS: Record<string, string> = {
   handshake: "握手",
@@ -38,7 +38,8 @@ export function WebSocketLogsPage() {
         { key: "__taskName", label: "任务名称", render: (value: string) => value || "-" },
         { key: "__probeName", label: "探针", render: (value: string) => value || "-" },
         { key: "__targetAddress", label: "目标地址", widthClass: "min-w-[260px]", render: renderLongText },
-        { key: "targetIp", label: "目标IP", widthClass: "min-w-[160px]", render: renderMonoText },
+        { key: "targetIp", label: t("alert.fields.targetIp"), widthClass: "min-w-[160px]", render: renderMonoText },
+        ...buildIpLocationColumns(t),
         { key: "mode", label: "检测模式", render: (value: string) => MODE_LABELS[value] || value || "-" },
         { key: "resultCode", label: "状态", render: renderStatus },
         ...buildErrorColumns(),

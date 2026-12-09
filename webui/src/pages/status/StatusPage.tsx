@@ -17,37 +17,41 @@ interface PublicPage {
   components: { name: string; status: string; lastCheckedAt?: string; successRate24h?: number }[];
 }
 export function StatusPage() {
-  const { slug } = useParams({ strict: false }) as { slug: string };
+  const { slug, tenantIdentifier } = useParams({ strict: false }) as { slug: string; tenantIdentifier?: string };
+  const endpoint = tenantIdentifier
+    ? `/public/status/tenant/${encodeURIComponent(tenantIdentifier)}/${encodeURIComponent(slug)}`
+    : `/public/status/${encodeURIComponent(slug)}`;
   const query = useQuery({
-    queryKey: ["public-status", slug],
-    queryFn: () => api<PublicPage>(`/public/status/${encodeURIComponent(slug)}`, { anonymous: true }),
+    queryKey: ["public-status", tenantIdentifier, slug],
+    queryFn: () => api<PublicPage>(endpoint, { anonymous: true }),
     refetchInterval: 30_000,
     retry: 1,
   });
   useEffect(() => {
     const previous = document.title;
-    document.title = query.data ? `${query.data.name} · 服务状态` : "服务状态 · WatchTower";
+    document.title = query.data && !query.isError ? `${query.data.name} · 服务状态` : "服务状态 · WatchTower";
     return () => { document.title = previous; };
-  }, [query.data?.name]);
-  const page = query.data;
-  const overall = states[query.isError ? "unknown" : page?.status || "unknown"] || states.unknown;
+  }, [query.data?.name, query.isError]);
+  const page = query.isError ? undefined : query.data;
+  const overall = states[page?.status || "unknown"] || states.unknown;
   return (
     <main className="min-h-svh bg-slate-50 px-4 py-12 text-slate-900 sm:py-20">
       <div className="mx-auto max-w-3xl space-y-8">
         <header className="space-y-3">
           <h1 className="text-3xl font-semibold tracking-tight sm:text-4xl">{page?.name || "服务状态"}</h1>
+          {page?.description && <p className="whitespace-pre-line text-slate-600">{page.description}</p>}
         </header>
-        {query.isLoading ? <p role="status">正在获取最新状态…</p> : query.isError && !page ? (
+        {query.isLoading ? <p role="status">正在获取最新状态…</p> : query.isError ? (
           <div role="alert" className="rounded-xl border bg-white p-6"><p>{query.error.message}</p><Button className="mt-4" variant="outline" onClick={() => query.refetch()}>重试</Button></div>
         ) : page && <>
           <section aria-live="polite" className={`rounded-xl border p-6 ${overall.color}`}>
             <h2 className="text-xl font-semibold">{overall.label}</h2>
-            {(!page.dataAvailable || query.isError) && <p className="mt-2 text-sm">数据暂不可用</p>}
+            {!page.dataAvailable && <p className="mt-2 text-sm">数据暂不可用</p>}
           </section>
           <section aria-label="服务组件" className="divide-y rounded-xl border border-slate-200 bg-white">
             {page.components.length === 0 && <p className="p-6 text-slate-500">尚未添加监测服务。</p>}
             {page.components.map((component, index) => {
-              const state = states[query.isError ? "unknown" : component.status] || states.unknown;
+              const state = states[component.status] || states.unknown;
               return <article key={index} className="space-y-3 p-5 sm:p-6">
                 <div className="flex flex-wrap items-center justify-between gap-3"><h3 className="font-medium">{component.name}</h3><span className={`rounded-full border px-3 py-1 text-xs font-medium ${state.color}`}>{state.label}</span></div>
                 <div className="flex flex-wrap justify-between gap-2 text-xs text-slate-500">

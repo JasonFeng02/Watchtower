@@ -52,13 +52,16 @@ import { apiGet, apiPost, apiPut, apiDelete } from "@/lib/api";
 import { useWorkspace } from "@/lib/workspace";
 import { toast } from "sonner";
 import { TablePagination } from "@/components/common/TablePagination";
+import { TenantFilter } from "@/components/TenantFilter";
 import { useTablePagination } from "@/hooks/use-table-pagination";
 
 export function DimensionPage() {
   const { t } = useTranslation();
   const qc = useQueryClient();
   const { isTenant, canWrite } = useWorkspace();
-  const editable = !isTenant || canWrite;
+  const [selectedTenant, setSelectedTenant] = useState("");
+  const viewingTenant = !isTenant && selectedTenant !== "";
+  const editable = canWrite && !viewingTenant;
   const [isDialogOpen, setIsDialogOpen] = useState(false);
   const [editingDim, setEditingDim] = useState<any>(null);
   const [formData, setFormData] = useState({
@@ -68,18 +71,20 @@ export function DimensionPage() {
   });
   const [searchQuery, setSearchQuery] = useState("");
 
-  const { data: dimensions, isLoading } = useQuery({
-    queryKey: ["dimensions", isTenant ? "tenant" : "admin"],
-    queryFn: () => apiGet(isTenant ? "/tenant/dimensions" : "/dimensions"),
+  const dimensionBase = isTenant ? "/tenant" : viewingTenant ? `/tenants/${selectedTenant}` : "";
+  const { data: dimensions, isLoading, error } = useQuery({
+    queryKey: ["dimensions", isTenant ? "tenant" : viewingTenant ? selectedTenant : "admin"],
+    queryFn: () => apiGet(`${dimensionBase}/dimensions`),
   });
   const { data: tasks = [] } = useQuery({
     queryKey: ["tasks", isTenant ? "tenant" : "admin"],
     queryFn: () => apiGet(isTenant ? "/tenant/tasks" : "/tasks"),
+    enabled: editable,
   });
   const { data: taskDimensions = [] } = useQuery({
     queryKey: ["task-dimensions"],
     queryFn: () => apiGet("/relation/task-dimension"),
-    enabled: !isTenant,
+    enabled: !isTenant && editable,
   });
 
   const createMut = useMutation({
@@ -181,6 +186,9 @@ export function DimensionPage() {
           <h2 className="page-title">{t("dimension.title")}</h2>
         </div>
         <div className="flex items-center space-x-2">
+          {!isTenant && (
+            <TenantFilter value={selectedTenant} onChange={setSelectedTenant} defaultLabel={t("dimension.platformDimensions")} />
+          )}
           <div className="relative">
             <Search className="absolute left-2.5 top-2.5 h-4 w-4 text-muted-foreground" />
             <Input
@@ -252,7 +260,7 @@ export function DimensionPage() {
                     colSpan={editable ? 4 : 3}
                     className="h-32 text-center text-muted-foreground"
                   >
-                    {t("common.noData")}
+                    {error ? error.message : t("common.noData")}
                   </TableCell>
                 </TableRow>
               ) : (

@@ -12,7 +12,8 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { Checkbox } from "@/components/ui/checkbox";
-import { apiGet, apiPost, apiPut, api } from "@/lib/api";
+import { apiGet, apiPost, api } from "@/lib/api";
+import { syncTaskTenantCatalog } from "@/lib/tenantCatalog";
 import { useWorkspace } from "@/lib/workspace";
 import { Search, Loader2, Tag } from "lucide-react";
 import { toast } from "sonner";
@@ -84,33 +85,7 @@ export function DimensionSelectModal({
     mutationFn: async (newIds: number[]) => {
       if (!taskId) return;
       if (isTenant) {
-        const dimList = Array.isArray(dimensions) ? dimensions : [];
-        const oldIds = dimList
-          .filter((d: any) => Array.isArray(d.taskIds) && d.taskIds.includes(taskId))
-          .map((d: any) => Number(d.id));
-        const changedIds = Array.from(
-          new Set([
-            ...newIds.filter((id) => !oldIds.includes(id)),
-            ...oldIds.filter((id: number) => !newIds.includes(id)),
-          ]),
-        );
-        await Promise.all(
-          changedIds.map((did) => {
-            const dim = dimList.find((d: any) => Number(d.id) === did);
-            if (!dim) return Promise.resolve();
-            const currentTaskIds: number[] = Array.isArray(dim.taskIds)
-              ? dim.taskIds
-              : [];
-            const nextTaskIds = newIds.includes(did)
-              ? Array.from(new Set([...currentTaskIds, taskId]))
-              : currentTaskIds.filter((id) => id !== taskId);
-            return apiPut(`/tenant/dimensions/${did}`, {
-              name: dim.name,
-              description: dim.description || "",
-              taskIds: nextTaskIds,
-            });
-          }),
-        );
+        await syncTaskTenantCatalog("dimensions", dimensions, newIds, taskId);
         return;
       }
       const oldIds = taskDimensions

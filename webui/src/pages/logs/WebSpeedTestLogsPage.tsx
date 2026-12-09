@@ -2,6 +2,7 @@ import { useTranslation } from "react-i18next";
 import dayjs from "dayjs";
 import {
   buildErrorColumns,
+  buildIpLocationColumns,
   LogsPage,
   type LogColumn,
   renderInt,
@@ -25,6 +26,8 @@ export function WebSpeedTestLogsPage() {
     { key: "__taskName", label: "任务名称", widthClass: "min-w-[180px]", render: (v: string) => v || "-" },
     { key: "__probeName", label: "探针", widthClass: "min-w-[150px]", render: (v: string) => v || "-" },
     { key: "__targetAddress", label: "目标地址", widthClass: "min-w-[200px]", render: renderLongText },
+    { key: "targetIp", label: t("alert.fields.targetIp"), widthClass: "min-w-[160px]", render: renderMonoText },
+    ...buildIpLocationColumns(t),
     { key: "resultCode", label: "状态", widthClass: "min-w-[96px]", render: renderStatus },
     ...buildErrorColumns(true),
 
@@ -32,7 +35,6 @@ export function WebSpeedTestLogsPage() {
     { key: "probeId", label: "probeId", render: renderInt },
     { key: "taskProbeId", label: "taskProbeId", render: renderInt },
     { key: "url", label: "url", widthClass: "min-w-[220px]", render: renderLongText },
-    { key: "targetIp", label: "targetIp", widthClass: "min-w-[140px]", render: renderMonoText },
     { key: "browserType", label: "browserType", render: renderMonoText },
 
     { key: "dnsTime", label: "dnsTime(ms)", render: (v: any) => renderMetric(v) },

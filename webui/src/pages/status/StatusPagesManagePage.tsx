@@ -39,6 +39,9 @@ interface TenantStatusPageSummary {
   id: number;
   tenantId: number;
   tenantName: string;
+  tenantIdentifier: string;
+  slug: string;
+  published: boolean;
   name: string;
   description: string;
   taskNames: string[];
@@ -71,10 +74,16 @@ export function StatusPagesManagePage() {
   });
   const query = isTenant ? tenantPagesQuery : overviewQuery;
   const workspaceGroups = isTenant ? tenantPagesQuery.data : overviewQuery.data?.platformPages;
-  const privateGroups = isAdmin ? overviewQuery.data?.tenantPages : undefined;
+  const tenantGroups = isAdmin ? overviewQuery.data?.tenantPages : undefined;
+  const profile = useQuery({
+    queryKey: ["tenant", "profile"],
+    queryFn: () => apiGet<{ identifier: string }>("/tenant/profile"),
+    enabled: isTenant,
+  });
+  const pathPrefix = isTenant ? `/status/${profile.data?.identifier || "…"}/` : "/status/";
   const tenantTasksQuery = useQuery({
     queryKey: ["tasks", "tenant"],
-    queryFn: () => apiGet<Array<{ id: number; name: string }>>("/tenant/tasks"),
+    queryFn: () => apiGet<Array<{ id: number; name: string; mode: string; statusPageName?: string }>>("/tenant/tasks"),
     enabled: isTenant,
   });
   const healthQuery = useQuery({
@@ -92,6 +101,9 @@ export function StatusPagesManagePage() {
           name: value.name.trim(),
           description: value.description.trim(),
           taskIds: value.taskIds || [],
+          slug: value.slug.trim(),
+          published: value.published,
+          staleAfterSeconds: value.staleAfterSeconds,
         };
         return value.id ? apiPut(`/tenant/status-pages/${value.id}`, payload) : apiPost("/tenant/status-pages", payload);
       }
@@ -119,45 +131,47 @@ export function StatusPagesManagePage() {
     </header>
     {query.isLoading && <p>正在加载状态页面…</p>}
     {query.isError && <p role="alert" className="text-destructive">{query.error.message}</p>}
-    {query.isSuccess && !workspaceGroups?.length && !privateGroups?.length && <Card className="p-10 text-center text-muted-foreground">暂无状态页面</Card>}
+    {query.isSuccess && !workspaceGroups?.length && !tenantGroups?.length && <Card className="p-10 text-center text-muted-foreground">暂无状态页面</Card>}
     <div className="grid gap-4 lg:grid-cols-2">{workspaceGroups?.map((group) => <Card className="space-y-4 p-6" key={group.id}>
       <div className="flex justify-between gap-4">
         <h2 className="font-semibold">{group.name}</h2>
-        <Badge variant="outline">{isTenant ? "私有" : group.published ? "已发布" : "草稿"}</Badge>
+        <Badge variant="outline">{group.published ? "已发布" : "草稿"}</Badge>
       </div>
 
-      {isTenant ? (
+      {group.slug && <div className="text-sm break-all">{pathPrefix}{group.slug}</div>}
+      {isTenant && (
         <div className="space-y-1 text-sm text-muted-foreground">
           {group.description && <p>{group.description}</p>}
           <p>关联任务：{(group.taskIds || []).map((id) => taskNameMap.get(id) || `#${id}`).join("、") || "—"}</p>
         </div>
-      ) : (
-        <div className="text-sm break-all">/status/{group.slug}</div>
       )}
       <div className="flex flex-wrap gap-2">
         {isTenant && <Button variant="outline" size="sm" onClick={() => setHealthTarget(group)}><Activity size={14} className="mr-1" />查看状态</Button>}
-        {!isTenant && group.published && <Button variant="outline" size="sm" asChild><a href={`/status/${group.slug}`} target="_blank" rel="noreferrer"><ExternalLink size={14} />查看公开页</a></Button>}
-        {editable && <><Button size="sm" variant="outline" onClick={() => setForm({ ...group, taskIds: group.taskIds || [] })}>编辑</Button><Button size="sm" variant="ghost" onClick={() => setDeleting(group)}>删除</Button></>}
+        {group.published && (!isTenant || profile.data?.identifier) && <Button variant="outline" size="sm" asChild><a href={pathPrefix + group.slug} target="_blank" rel="noreferrer"><ExternalLink size={14} />查看公开页</a></Button>}
+        {editable && <><Button size="sm" variant="outline" onClick={() => setForm({ ...emptyGroup, ...group, taskIds: group.taskIds || [] })}>编辑</Button><Button size="sm" variant="ghost" onClick={() => setDeleting(group)}>删除</Button></>}
       </div>
     </Card>)}
-    {privateGroups?.map((group) => <Card className="space-y-4 p-6" key={`tenant-${group.tenantId}-${group.id}`}>
+    {tenantGroups?.map((group) => <Card className="space-y-4 p-6" key={`tenant-${group.tenantId}-${group.id}`}>
       <div className="flex justify-between gap-4">
         <h2 className="font-semibold">{group.name}</h2>
-        <Badge variant="outline">{t("statusPages.private")}</Badge>
+        <Badge variant="outline">{group.published ? "已发布" : "草稿"}</Badge>
       </div>
       <div className="space-y-1 text-sm text-muted-foreground">
         <p>{group.tenantName}</p>
+        {group.slug && <p className="break-all">/status/{group.tenantIdentifier}/{group.slug}</p>}
         {group.description && <p>{group.description}</p>}
         <p>{t("statusPages.linkedTasks", { names: group.taskNames.join("、") || "—" })}</p>
       </div>
+      {group.published && <Button variant="outline" size="sm" asChild><a href={`/status/${group.tenantIdentifier}/${group.slug}`} target="_blank" rel="noreferrer"><ExternalLink size={14} />查看公开页</a></Button>}
     </Card>)}</div>
     <Dialog open={!!form} onOpenChange={(open) => { if (!open) setForm(null); }}><DialogContent className="max-h-[90svh] overflow-y-auto"><DialogHeader><DialogTitle>{form?.id ? "编辑状态页面" : "新增状态页面"}</DialogTitle></DialogHeader>{form && <form className="space-y-4" onSubmit={(event) => { event.preventDefault(); save.mutate(form); }}>
-      <div className="space-y-2"><Label htmlFor="status-name">{isTenant ? "状态页面名称" : "状态页面名称（公开）"}</Label><Input id="status-name" required maxLength={100} value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} /></div>
-      {!isTenant && <div className="space-y-2"><Label htmlFor="status-slug">URL 标识</Label><Input id="status-slug" required maxLength={63} pattern="[a-z0-9]+(-[a-z0-9]+)*" placeholder="example-a" value={form.slug} onChange={(e) => setForm({ ...form, slug: e.target.value })} /><p className="text-xs text-muted-foreground">/status/{form.slug || "example-a"}</p></div>}
-      <div className="space-y-2"><Label htmlFor="status-description">{isTenant ? "描述" : "公开说明"}</Label><Textarea id="status-description" maxLength={1000} value={form.description} onChange={(e) => setForm({ ...form, description: e.target.value })} /></div>
-      {isTenant ? (
+      <div className="space-y-2"><Label htmlFor="status-name">状态页面名称（公开）</Label><Input id="status-name" required maxLength={100} value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} /></div>
+      <div className="space-y-2"><Label htmlFor="status-slug">页面路径</Label><Input id="status-slug" required maxLength={63} pattern="[a-z0-9]+(-[a-z0-9]+)*" placeholder="example-a" value={form.slug} onChange={(e) => setForm({ ...form, slug: e.target.value })} /><p className="text-xs text-muted-foreground">{pathPrefix}{form.slug || "example-a"}</p></div>
+      <div className="space-y-2"><Label htmlFor="status-description">公开说明</Label><Textarea id="status-description" maxLength={1000} value={form.description} onChange={(e) => setForm({ ...form, description: e.target.value })} /></div>
+      {isTenant && (
         <div className="space-y-2">
           <Label>关联任务 · 已选 {(form.taskIds || []).length}</Label>
+          <p className="text-xs text-muted-foreground">公开发布时，请选择已设置公开展示名称的定时任务。可在定时任务的「加入状态页面」中设置名称。</p>
           <div className="rounded-md border">
             <ScrollArea className="h-48">
               <div className="space-y-1 p-2">
@@ -170,6 +184,7 @@ export function StatusPagesManagePage() {
                       <label key={task.id} className="flex cursor-pointer items-center gap-2 rounded px-2 py-1.5 hover:bg-muted/60">
                         <Checkbox
                           checked={ids.includes(task.id)}
+                          disabled={form.published && !ids.includes(task.id) && (task.mode !== "Scheduled" || !task.statusPageName)}
                           onCheckedChange={(checked) => {
                             setForm({
                               ...form,
@@ -179,7 +194,7 @@ export function StatusPagesManagePage() {
                             });
                           }}
                         />
-                        <span className="text-sm">{task.name}</span>
+                        <span className="text-sm">{task.name}{task.statusPageName && `（公开展示为 ${task.statusPageName}）`}</span>
                       </label>
                     );
                   })
@@ -188,12 +203,9 @@ export function StatusPagesManagePage() {
             </ScrollArea>
           </div>
         </div>
-      ) : (
-        <>
-          <div className="space-y-2"><Label htmlFor="status-stale">数据过期时间（秒）</Label><Input id="status-stale" type="number" required min={60} max={86400} value={form.staleAfterSeconds} onChange={(e) => setForm({ ...form, staleAfterSeconds: Number(e.target.value) })} /></div>
-          <div className="flex items-center justify-between"><Label htmlFor="status-published">公开发布</Label><Switch id="status-published" checked={form.published} onCheckedChange={(v) => setForm({ ...form, published: v })} /></div>
-        </>
       )}
+      <div className="space-y-2"><Label htmlFor="status-stale">数据过期时间（秒）</Label><Input id="status-stale" type="number" required min={60} max={86400} value={form.staleAfterSeconds} onChange={(e) => setForm({ ...form, staleAfterSeconds: Number(e.target.value) })} /></div>
+      <div className="flex items-center justify-between"><Label htmlFor="status-published">公开发布</Label><Switch id="status-published" checked={form.published} onCheckedChange={(v) => setForm({ ...form, published: v })} /></div>
       <Button type="submit" disabled={save.isPending}>保存</Button>
     </form>}</DialogContent></Dialog>
     <Dialog open={!!healthTarget} onOpenChange={(open) => { if (!open) setHealthTarget(null); }}>

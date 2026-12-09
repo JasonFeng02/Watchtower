@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
+import type { TFunction } from "i18next";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useSearch } from "@tanstack/react-router";
 import { Card, CardContent } from "@/components/ui/card";
@@ -57,6 +58,7 @@ import { normalizeTaskType } from "@/lib/taskType";
 import { formatByteRate } from "@/lib/rate";
 import { PerformanceECharts } from "@/components/common/PerformanceECharts";
 import dayjs from "dayjs";
+import { IP_LOCATION_KEYS, parseDnsRecords, readIpLocation, type IpLocation } from "./ipLocation";
 
 export interface FilterField {
   key: string;
@@ -73,6 +75,19 @@ export interface LogColumn {
   label: string;
   render?: (v: any, row: any) => React.ReactNode;
   widthClass?: string;
+}
+
+export function buildIpLocationColumns(t: TFunction, firstDnsAnswer = false): LogColumn[] {
+  return IP_LOCATION_KEYS.map((key) => {
+    const field = t(`logs.${key}`);
+    return {
+      key,
+      label: firstDnsAnswer ? t("logs.dnsFirstAnswerField", { field }) : field,
+      widthClass: key === "ipIsp" ? "min-w-[160px]" : "min-w-[100px]",
+      render: (value: string | undefined) =>
+        value ? <span className="block truncate" title={value}>{value}</span> : "-",
+    };
+  });
 }
 
 function SuggestionInput({
@@ -183,38 +198,8 @@ function pickNumber(...values: any[]) {
   return undefined;
 }
 
-function extractListItems(raw: any): string[] {
-  if (raw === undefined || raw === null) return [];
-  if (Array.isArray(raw)) {
-    return raw.flatMap((item) => extractListItems(item));
-  }
-  if (typeof raw === "object") {
-    const obj = raw as Record<string, any>;
-    for (const key of ["ip", "IP", "host", "value"]) {
-      if (obj[key] !== undefined && obj[key] !== null) {
-        return extractListItems(obj[key]);
-      }
-    }
-    return [];
-  }
-  const text = String(raw).trim();
-  if (!text) return [];
-  if (text.startsWith("[") && text.endsWith("]")) {
-    try {
-      const parsed = JSON.parse(text);
-      return extractListItems(parsed);
-    } catch {
-      // noop
-    }
-  }
-  return text
-    .split(",")
-    .map((item) => item.trim())
-    .filter(Boolean);
-}
-
 export function renderDnsList(value: any) {
-  const items = extractListItems(value);
+  const items = parseDnsRecords(value).map((record) => record.address);
   if (items.length === 0) return "-";
 
   const shown = items.slice(0, 2);
@@ -256,7 +241,7 @@ export function renderDnsList(value: any) {
   );
 }
 
-interface MtrHopRecord {
+interface MtrHopRecord extends IpLocation {
   number: number;
   tracertHost: string;
   tracertTime: number;
@@ -291,6 +276,7 @@ function parseMtrHopRecords(raw: any): MtrHopRecord[] {
         pickDefined(item?.packetLoss, item?.loss, item?.lossRate, 0),
       );
       return {
+        ...readIpLocation(item ?? {}),
         number: Number.isFinite(number) ? number : idx + 1,
         tracertHost,
         tracertTime: Number.isFinite(tracertTime) ? tracertTime : 0,
@@ -307,6 +293,7 @@ export function MtrDetailDialog({
   row: any;
   onOpenChange: (open: boolean) => void;
 }) {
+  const { t } = useTranslation();
   const hops = useMemo(() => parseMtrHopRecords(row?.tracertList), [row]);
 
   const combinedOption = useMemo(
@@ -375,7 +362,7 @@ export function MtrDetailDialog({
         </DialogHeader>
 
         {row && (
-          <div className="space-y-4">
+          <div className="min-w-0 space-y-4">
             <div className="grid grid-cols-2 md:grid-cols-4 gap-3 text-sm">
               <div className="rounded border px-3 py-2">
                 <div className="text-muted-foreground">总跳数</div>
@@ -426,6 +413,9 @@ export function MtrDetailDialog({
                     <TableRow>
                       <TableHead>跳数</TableHead>
                       <TableHead>节点</TableHead>
+                      {IP_LOCATION_KEYS.map((key) => (
+                        <TableHead key={key} className="whitespace-nowrap">{t(`logs.${key}`)}</TableHead>
+                      ))}
                       <TableHead>时延 (ms)</TableHead>
                       <TableHead>丢包率 (%)</TableHead>
                     </TableRow>
@@ -434,7 +424,7 @@ export function MtrDetailDialog({
                     {hops.length === 0 ? (
                       <TableRow>
                         <TableCell
-                          colSpan={4}
+                          colSpan={4 + IP_LOCATION_KEYS.length}
                           className="text-center text-muted-foreground py-6"
                         >
                           暂无逐跳记录
@@ -449,6 +439,9 @@ export function MtrDetailDialog({
                           <TableCell className="font-mono text-xs">
                             {hop.tracertHost || "*"}
                           </TableCell>
+                          {IP_LOCATION_KEYS.map((key) => (
+                            <TableCell key={key} className="text-xs">{hop[key] || "-"}</TableCell>
+                          ))}
                           <TableCell className="font-mono text-xs">
                             {hop.tracertTime.toFixed(2)}
                           </TableCell>
@@ -633,7 +626,7 @@ function getProbeName(probe: any, probeId?: string) {
 export function LogsPage({
   title,
   endpoint,
-  columns,
+  columns: logColumns,
   customFilters = [],
   taskTypes = [],
 }: {
@@ -647,6 +640,7 @@ export function LogsPage({
   const search = useSearch({ strict: false }) as any;
   const qc = useQueryClient();
   const { isAdmin, isTenant } = useWorkspace();
+  const columns = isTenant ? logColumns.filter((col) => col.key !== "targetIp") : logColumns;
   const measurement = normalizeTaskType((Array.isArray(taskTypes) && taskTypes[0]) || "");
 
   const initialTenantId = isAdmin ? String(search?.tenantId || "") : "";
