@@ -58,7 +58,7 @@ import { normalizeTaskType } from "@/lib/taskType";
 import { formatByteRate } from "@/lib/rate";
 import { PerformanceECharts } from "@/components/common/PerformanceECharts";
 import dayjs from "dayjs";
-import { IP_LOCATION_KEYS, parseDnsRecords, readIpLocation, type IpLocation } from "./ipLocation";
+import { IP_LOCATION_KEYS, parseDnsRecords, readAsn, readIpLocation, type IpLocation } from "./ipLocation";
 
 export interface FilterField {
   key: string;
@@ -84,8 +84,10 @@ export function buildIpLocationColumns(t: TFunction, firstDnsAnswer = false): Lo
       key,
       label: firstDnsAnswer ? t("logs.dnsFirstAnswerField", { field }) : field,
       widthClass: key === "ipIsp" ? "min-w-[160px]" : "min-w-[100px]",
-      render: (value: string | undefined) =>
-        value ? <span className="block truncate" title={value}>{value}</span> : "-",
+      render: (value: string | number | undefined) => {
+        const text = key === "ipAsn" ? readAsn(value) : value;
+        return text ? <span className="block truncate" title={String(text)}>{text}</span> : "-";
+      },
     };
   });
 }

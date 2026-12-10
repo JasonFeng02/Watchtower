@@ -1,16 +1,34 @@
-export const IP_LOCATION_KEYS = ["ipCountry", "ipRegion", "ipCity", "ipIsp"] as const;
+export const IP_LOCATION_KEYS = ["ipCountry", "ipRegion", "ipCity", "ipAsn", "ipIsp"] as const;
 
-export type IpLocation = Partial<Record<(typeof IP_LOCATION_KEYS)[number], string>>;
+export interface IpLocation {
+  ipCountry?: string;
+  ipRegion?: string;
+  ipCity?: string;
+  ipAsn?: number;
+  ipIsp?: string;
+}
 
 interface DnsRecord extends IpLocation {
   address: string;
+}
+
+export function readAsn(value: unknown): number | undefined {
+  const asn = typeof value === "string" && /^\d+$/.test(value) ? Number(value) : value;
+  return typeof asn === "number" && Number.isInteger(asn) && asn > 0 && asn <= 0xffffffff
+    ? asn
+    : undefined;
 }
 
 export function readIpLocation(record: Record<string, unknown>): IpLocation {
   const location: IpLocation = {};
   for (const key of IP_LOCATION_KEYS) {
     const value = record[key];
-    if (typeof value === "string") location[key] = value;
+    if (key === "ipAsn") {
+      const asn = readAsn(value);
+      if (asn !== undefined) location.ipAsn = asn;
+    } else if (typeof value === "string") {
+      location[key] = value;
+    }
   }
   return location;
 }

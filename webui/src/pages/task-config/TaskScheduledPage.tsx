@@ -236,11 +236,6 @@ export function TaskScheduledPage() {
     queryFn: () => apiGet<TenantTaskOptions>("/tenant/task-options"),
     enabled: isTenant,
   });
-  const { data: tenantStatusPages = [] } = useQuery({
-    queryKey: ["status-pages", "tenant"],
-    queryFn: () => apiGet<any[]>("/tenant/status-pages"),
-    enabled: isTenant,
-  });
   const minInterval = tenantOptions?.limits?.minTaskIntervalSeconds || 0;
   const cronOptions = useMemo(() => {
     const base =
@@ -279,12 +274,11 @@ export function TaskScheduledPage() {
   const createMut = useMutation({
     mutationFn: async (data: any) => {
       if (!isTenant) return apiPost("/tasks", data);
-      const { dimensionIds = [], statusPageIds = [], ...payload } = data;
+      const { dimensionIds = [], ...payload } = data;
       const created = await submitIntent("/tenant/tasks", payload);
       const taskId = Number(created?.id);
       if (taskId > 0) {
         await bindTaskToTenantCatalog("dimensions", dimensionIds, taskId);
-        await bindTaskToTenantCatalog("status-pages", statusPageIds, taskId);
       }
       return created;
     },
@@ -308,27 +302,14 @@ export function TaskScheduledPage() {
     },
   });
   const updateMut = useMutation({
-    mutationFn: async ({ id, dimensionIds, statusPageIds, ...data }: any) => {
+    mutationFn: async ({ id, ...data }: any) => {
       if (!isTenant) {
-        return apiPut(`/tasks/${id}`, {
-          ...data,
-          ...(dimensionIds !== undefined ? { dimensionIds } : {}),
-          ...(statusPageIds !== undefined ? { statusPageIds } : {}),
-        });
+        return apiPut(`/tasks/${id}`, data);
       }
-      const payload: Record<string, unknown> = {};
-      if (data.name !== undefined) payload.name = String(data.name).trim();
-      if (data.desc !== undefined) payload.desc = String(data.desc || "").trim();
-      if (data.cron !== undefined) payload.cron = String(data.cron).trim();
-      if (data.enabled !== undefined) payload.enabled = !!data.enabled;
-      if (data.params !== undefined) payload.params = data.params;
-      if (data.statusPageName !== undefined) payload.statusPageName = data.statusPageName;
+      const { dimensionIds, taskType: _taskType, mode: _mode, ...payload } = data;
       const updated = await apiPut(`/tenant/tasks/${id}`, payload);
       if (Array.isArray(dimensionIds)) {
         await syncTaskTenantCatalog("dimensions", dimensions, dimensionIds, id);
-      }
-      if (Array.isArray(statusPageIds)) {
-        await syncTaskTenantCatalog("status-pages", tenantStatusPages, statusPageIds, id);
       }
       return updated;
     },
@@ -408,14 +389,7 @@ export function TaskScheduledPage() {
   const openEdit = (task: any) => {
     const taskType = normalizeTaskType(task?.taskType);
     setEditingTask(task);
-    const statusPageIds = isTenant
-      ? (Array.isArray(tenantStatusPages) ? tenantStatusPages : [])
-          .filter(
-            (sp: any) => Array.isArray(sp?.taskIds) && sp.taskIds.includes(task.id),
-          )
-          .map((sp: any) => Number(sp.id))
-          .filter((id: number) => Number.isFinite(id))
-      : task.statusPageIds || [];
+    const statusPageIds = task.statusPageIds || [];
     setPublication({
       enabled: statusPageIds.length > 0,
       ids: statusPageIds,
@@ -500,29 +474,14 @@ export function TaskScheduledPage() {
       return;
     }
 
-    if (isTenant) {
-      const payload = {
-        name: form.name.trim(),
-        desc: String(form.desc || "").trim(),
-        taskType: form.taskType,
-        mode: "Scheduled",
-        cron: form.cron.trim(),
-        enabled: form.enabled,
-        params: normalizeTaskParams(form.taskType, params),
-        dimensionIds: selectedDimensionIds,
-        statusPageIds: publication.enabled ? publication.ids : [],
-        statusPageName: publication.name.trim(),
-      };
-      if (editingTask) {
-        const { taskType: _tt, mode: _m, ...updatePayload } = payload;
-        updateMut.mutate({ id: editingTask.id, ...updatePayload });
-      } else {
-        createMut.mutate(payload);
-      }
-      return;
-    }
-
-    const data = { ...form, params: normalizeTaskParams(form.taskType, params), dimensionIds: selectedDimensionIds, statusPageIds: publication.enabled ? publication.ids : [], statusPageName: publication.name };
+    const data = {
+      ...form,
+      ...(isTenant && { name: form.name.trim(), desc: form.desc.trim(), cron: form.cron.trim() }),
+      params: normalizeTaskParams(form.taskType, params),
+      dimensionIds: selectedDimensionIds,
+      statusPageIds: publication.enabled ? publication.ids : [],
+      statusPageName: publication.name.trim(),
+    };
     editingTask
       ? updateMut.mutate({ id: editingTask.id, ...data })
       : createMut.mutate(data);

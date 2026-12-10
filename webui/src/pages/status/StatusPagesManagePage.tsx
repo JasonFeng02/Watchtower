@@ -12,8 +12,6 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { Switch } from "@/components/ui/switch";
-import { Checkbox } from "@/components/ui/checkbox";
-import { ScrollArea } from "@/components/ui/scroll-area";
 import { Card } from "@/components/ui/card";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import {
@@ -46,7 +44,7 @@ interface TenantStatusPageSummary {
   description: string;
   taskNames: string[];
 }
-const emptyGroup: StatusGroup = { id: 0, name: "", slug: "", description: "", published: false, staleAfterSeconds: 300, taskIds: [] };
+const emptyGroup: StatusGroup = { id: 0, name: "", slug: "", description: "", published: false, staleAfterSeconds: 300 };
 const healthStates: Record<string, string> = { healthy: "正常", failing: "失败", unknown: "暂无样本", disabled: "已停用", unavailable: "数据暂不可用" };
 
 export function StatusPagesManagePage() {
@@ -60,9 +58,10 @@ export function StatusPagesManagePage() {
   const [healthTarget, setHealthTarget] = useState<StatusGroup | null>(null);
   const [requestError, setRequestError] = useState<{ title: string; message: string } | null>(null);
   const licenseRestricted = !!requestError && /授权/.test(requestError.message) && /超期|过期|超配/.test(requestError.message);
+  const pagesPath = isTenant ? "/tenant/status-pages" : "/status-pages";
   const tenantPagesQuery = useQuery({
     queryKey: ["status-pages", "tenant"],
-    queryFn: () => apiGet<StatusGroup[]>("/tenant/status-pages"),
+    queryFn: () => apiGet<StatusGroup[]>(pagesPath),
     enabled: isTenant,
   });
   const overviewQuery = useQuery({
@@ -83,7 +82,7 @@ export function StatusPagesManagePage() {
   const pathPrefix = isTenant ? `/status/${profile.data?.identifier || "…"}/` : "/status/";
   const tenantTasksQuery = useQuery({
     queryKey: ["tasks", "tenant"],
-    queryFn: () => apiGet<Array<{ id: number; name: string; mode: string; statusPageName?: string }>>("/tenant/tasks"),
+    queryFn: () => apiGet<Array<{ id: number; name: string }>>("/tenant/tasks"),
     enabled: isTenant,
   });
   const healthQuery = useQuery({
@@ -96,24 +95,15 @@ export function StatusPagesManagePage() {
 
   const save = useMutation({
     mutationFn: (value: StatusGroup) => {
-      if (isTenant) {
-        const payload = {
-          name: value.name.trim(),
-          description: value.description.trim(),
-          taskIds: value.taskIds || [],
-          slug: value.slug.trim(),
-          published: value.published,
-          staleAfterSeconds: value.staleAfterSeconds,
-        };
-        return value.id ? apiPut(`/tenant/status-pages/${value.id}`, payload) : apiPost("/tenant/status-pages", payload);
-      }
-      return value.id ? apiPut(`/status-pages/${value.id}`, value) : apiPost("/status-pages", value);
+      const { name, description, slug, published, staleAfterSeconds } = value;
+      const payload = { name, description, slug, published, staleAfterSeconds };
+      return value.id ? apiPut(`${pagesPath}/${value.id}`, payload) : apiPost(pagesPath, payload);
     },
     onSuccess: () => { qc.invalidateQueries({ queryKey: ["status-pages"] }); setForm(null); toast.success("状态页面已保存"); },
     onError: (err: Error) => setRequestError({ title: "状态页面保存失败", message: err.message || "请求未能完成，请稍后重试。" }),
   });
   const remove = useMutation({
-    mutationFn: (id: number) => apiDelete(isTenant ? `/tenant/status-pages/${id}` : `/status-pages/${id}`),
+    mutationFn: (id: number) => apiDelete(`${pagesPath}/${id}`),
     onSuccess: () => { qc.invalidateQueries({ queryKey: ["status-pages"] }); qc.invalidateQueries({ queryKey: ["tasks"] }); setDeleting(null); toast.success("状态页面已删除"); },
     onError: (err: Error) => setRequestError({ title: "状态页面删除失败", message: err.message || "请求未能完成，请稍后重试。" }),
   });
@@ -148,7 +138,7 @@ export function StatusPagesManagePage() {
       <div className="flex flex-wrap gap-2">
         {isTenant && <Button variant="outline" size="sm" onClick={() => setHealthTarget(group)}><Activity size={14} className="mr-1" />查看状态</Button>}
         {group.published && (!isTenant || profile.data?.identifier) && <Button variant="outline" size="sm" asChild><a href={pathPrefix + group.slug} target="_blank" rel="noreferrer"><ExternalLink size={14} />查看公开页</a></Button>}
-        {editable && <><Button size="sm" variant="outline" onClick={() => setForm({ ...emptyGroup, ...group, taskIds: group.taskIds || [] })}>编辑</Button><Button size="sm" variant="ghost" onClick={() => setDeleting(group)}>删除</Button></>}
+        {editable && <><Button size="sm" variant="outline" onClick={() => setForm({ ...emptyGroup, ...group })}>编辑</Button><Button size="sm" variant="ghost" onClick={() => setDeleting(group)}>删除</Button></>}
       </div>
     </Card>)}
     {tenantGroups?.map((group) => <Card className="space-y-4 p-6" key={`tenant-${group.tenantId}-${group.id}`}>
@@ -168,42 +158,6 @@ export function StatusPagesManagePage() {
       <div className="space-y-2"><Label htmlFor="status-name">状态页面名称（公开）</Label><Input id="status-name" required maxLength={100} value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} /></div>
       <div className="space-y-2"><Label htmlFor="status-slug">页面路径</Label><Input id="status-slug" required maxLength={63} pattern="[a-z0-9]+(-[a-z0-9]+)*" placeholder="example-a" value={form.slug} onChange={(e) => setForm({ ...form, slug: e.target.value })} /><p className="text-xs text-muted-foreground">{pathPrefix}{form.slug || "example-a"}</p></div>
       <div className="space-y-2"><Label htmlFor="status-description">公开说明</Label><Textarea id="status-description" maxLength={1000} value={form.description} onChange={(e) => setForm({ ...form, description: e.target.value })} /></div>
-      {isTenant && (
-        <div className="space-y-2">
-          <Label>关联任务 · 已选 {(form.taskIds || []).length}</Label>
-          <p className="text-xs text-muted-foreground">公开发布时，请选择已设置公开展示名称的定时任务。可在定时任务的「加入状态页面」中设置名称。</p>
-          <div className="rounded-md border">
-            <ScrollArea className="h-48">
-              <div className="space-y-1 p-2">
-                {(tenantTasksQuery.data || []).length === 0 ? (
-                  <div className="px-2 py-6 text-center text-sm text-muted-foreground">暂无可关联任务</div>
-                ) : (
-                  (tenantTasksQuery.data || []).map((task) => {
-                    const ids = form.taskIds || [];
-                    return (
-                      <label key={task.id} className="flex cursor-pointer items-center gap-2 rounded px-2 py-1.5 hover:bg-muted/60">
-                        <Checkbox
-                          checked={ids.includes(task.id)}
-                          disabled={form.published && !ids.includes(task.id) && (task.mode !== "Scheduled" || !task.statusPageName)}
-                          onCheckedChange={(checked) => {
-                            setForm({
-                              ...form,
-                              taskIds: checked
-                                ? Array.from(new Set([...ids, task.id]))
-                                : ids.filter((id) => id !== task.id),
-                            });
-                          }}
-                        />
-                        <span className="text-sm">{task.name}{task.statusPageName && `（公开展示为 ${task.statusPageName}）`}</span>
-                      </label>
-                    );
-                  })
-                )}
-              </div>
-            </ScrollArea>
-          </div>
-        </div>
-      )}
       <div className="space-y-2"><Label htmlFor="status-stale">数据过期时间（秒）</Label><Input id="status-stale" type="number" required min={60} max={86400} value={form.staleAfterSeconds} onChange={(e) => setForm({ ...form, staleAfterSeconds: Number(e.target.value) })} /></div>
       <div className="flex items-center justify-between"><Label htmlFor="status-published">公开发布</Label><Switch id="status-published" checked={form.published} onCheckedChange={(v) => setForm({ ...form, published: v })} /></div>
       <Button type="submit" disabled={save.isPending}>保存</Button>
