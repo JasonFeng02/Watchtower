@@ -1,4 +1,4 @@
-import { getTaskParams } from "@/lib/data-utils";
+import { getTaskParams, normalizeList } from "@/lib/data-utils";
 import { TaskFormSteps, TaskFormSection, TaskFormFooter, type TaskFormStep } from "@/components/task/TaskFormSteps";
 import { runBatch } from "@/lib/batch";
 import { queryKeys } from "@/lib/queryKeys";
@@ -212,22 +212,24 @@ export function TaskScheduledPage() {
   const { data: dimensions = [], isSuccess: dimensionsLoaded, error: dimensionsError, refetch: reloadDimensions } = useQuery({
     queryKey: ["dimensions", isTenant ? "tenant" : "admin"],
     queryFn: () => apiGet(isTenant ? "/tenant/dimensions" : "/dimensions"),
+    select: normalizeList,
   });
   const { data: adminTaskDimensions = [], isSuccess: bindingsLoaded, error: bindingsError, refetch: reloadBindings } = useQuery({
     queryKey: ["task-dimensions"],
     queryFn: () => apiGet("/relation/task-dimension"),
+    select: normalizeList,
     enabled: !isTenant,
   });
   const taskDimensions = useMemo(() => {
     if (!isTenant) return adminTaskDimensions;
-    return (Array.isArray(dimensions) ? dimensions : []).flatMap((dim: any) =>
+    return dimensions.flatMap((dim) =>
       (Array.isArray(dim?.taskIds) ? dim.taskIds : []).map((taskId: any) => ({
         dimensionId: dim.id,
         taskId,
       })),
     );
   }, [adminTaskDimensions, dimensions, isTenant]);
-  const selectedDimensionIds: number[] = dimensionDraft ?? (Array.isArray(taskDimensions) ? taskDimensions : [])
+  const selectedDimensionIds: number[] = dimensionDraft ?? taskDimensions
     .filter((rel: any) => Number(rel.taskId) === Number(sourceTask?.id))
     .map((rel: any) => Number(rel.dimensionId));
   const dimensionsReady = dimensionsLoaded && (isTenant || bindingsLoaded);
@@ -478,7 +480,7 @@ export function TaskScheduledPage() {
   const dimensionTaskIDs = useMemo(
     () =>
       new Set(
-        (Array.isArray(taskDimensions) ? taskDimensions : [])
+        taskDimensions
           .filter((rel: any) =>
             dimensionFilter === "all"
               ? true
@@ -643,7 +645,7 @@ export function TaskScheduledPage() {
             </SelectTrigger>
             <SelectContent>
               <SelectItem value="all">全部维度</SelectItem>
-              {(Array.isArray(dimensions) ? dimensions : []).map((dim: any) => (
+              {dimensions.map((dim) => (
                 <SelectItem key={dim.id} value={String(dim.id)}>
                   {dim.name}
                 </SelectItem>
@@ -761,9 +763,7 @@ export function TaskScheduledPage() {
               ) : (
                 pagedTasks.map((task: any) => {
                   const boundProbes = Array.isArray(task.probeIds) ? task.probeIds.length : 0;
-                  const boundDimensions = (
-                    Array.isArray(taskDimensions) ? taskDimensions : []
-                  ).filter((td: any) => td.taskId === task.id).length;
+                  const boundDimensions = taskDimensions.filter((td) => td.taskId === task.id).length;
                   const taskAddress = getTaskAddress(task);
                   const getFrequency = (cron: string) => {
                     const freqs: Record<string, string> = {

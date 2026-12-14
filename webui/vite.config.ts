@@ -17,7 +17,8 @@ export default defineConfig(({ mode }) => {
     },
     server: {
       proxy: {
-        "/api": {
+        // Keep the /api-tokens page on the SPA, as in nginx.conf.
+        "/api/": {
           target: env.VITE_API_URL || "http://localhost:3000",
           changeOrigin: true,
         },

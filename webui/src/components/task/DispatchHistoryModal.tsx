@@ -49,12 +49,12 @@ export function DispatchHistoryModal({
       ),
     enabled: !!taskId,
   });
-  const { data: tenantProbes = [] } = useQuery({
+  const { data: tenantProbes } = useQuery({
     queryKey: ["probes", "tenant"],
-    queryFn: () => apiGet<Array<{ id: number; name: string }>>("/tenant/probes"),
+    queryFn: () => apiGet<Array<{ id: number; name: string }> | null>("/tenant/probes"),
     enabled: isTenant && !!taskId,
   });
-  const probeNameMap = new Map(tenantProbes.map((p) => [p.id, p.name]));
+  const probeNameMap = new Map(tenantProbes?.map((p) => [p.id, p.name]));
 
   return (
     <Dialog open={!!taskId} onOpenChange={(open) => !open && onClose()}>
@@ -83,7 +83,7 @@ export function DispatchHistoryModal({
                         加载中...
                       </TableCell>
                     </TableRow>
-                  ) : dispatches?.length === 0 ? (
+                  ) : !dispatches?.length ? (
                     <TableRow>
                       <TableCell colSpan={3} className="text-center py-10">
                         暂无下发记录

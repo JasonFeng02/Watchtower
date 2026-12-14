@@ -1,4 +1,4 @@
-import { StrictMode, useEffect, useMemo } from "react";
+import { StrictMode, useEffect, useMemo, useRef } from "react";
 import { createRoot } from "react-dom/client";
 import { RouterProvider } from "@tanstack/react-router";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
@@ -13,7 +13,14 @@ function Application() {
   const queryClient = useMemo(() => new QueryClient({
     defaultOptions: { queries: { staleTime: 10_000, retry: 1 } },
   }), [token, user?.id, user?.roleType, user?.tenantId]);
-  useEffect(() => () => queryClient.clear(), [queryClient]);
+  // StrictMode replays effects on mount. Clearing the active client then cancels
+  // the route guard's /auth/me request on direct visits to protected pages.
+  const previousClient = useRef(queryClient);
+  useEffect(() => {
+    if (previousClient.current === queryClient) return;
+    previousClient.current.clear();
+    previousClient.current = queryClient;
+  }, [queryClient]);
   return (
     <QueryClientProvider client={queryClient}>
       <ThemeInitializer>
