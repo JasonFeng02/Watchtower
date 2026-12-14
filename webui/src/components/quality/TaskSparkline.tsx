@@ -1,7 +1,6 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { Loader2 } from "lucide-react";
-import { useTranslation } from "react-i18next";
 import dayjs from "dayjs";
 
 import { PerformanceECharts } from "@/components/common/PerformanceECharts";
@@ -174,7 +173,6 @@ function formatMs(value: number | null) {
 }
 
 interface TaskSparklineCardProps {
-  language?: string;
   id: string;
   register: (id: string) => (el: Element | null) => void;
   title: ReactNode;
@@ -188,7 +186,6 @@ interface TaskSparklineCardProps {
 }
 
 export const TaskSparklineCard = memo(function TaskSparklineCard({
-  language,
   id,
   register,
   title,
@@ -200,7 +197,6 @@ export const TaskSparklineCard = memo(function TaskSparklineCard({
   isDark,
   onOpen,
 }: TaskSparklineCardProps) {
-  const { t } = useTranslation(undefined, { lng: language });
   const summary = useMemo(() => summarizeSparkline(points ?? []), [points]);
   const hasData = !!points && points.some((p) => p.total > 0);
   const option = useMemo(() => {
@@ -222,7 +218,7 @@ export const TaskSparklineCard = memo(function TaskSparklineCard({
       ],
       series: [
         {
-          name: `${t("sparkline.latency")} (ms)`,
+          name: "平均延迟(ms)",
           type: "line",
           smooth: true,
           connectNulls: false,
@@ -233,7 +229,7 @@ export const TaskSparklineCard = memo(function TaskSparklineCard({
           data: (points ?? []).map((p) => [p.t, p.avgLatencyMs === null ? null : Number(p.avgLatencyMs.toFixed(2))]),
         },
         {
-          name: `${t("sparkline.success")} (%)`,
+          name: "成功率(%)",
           type: "line",
           yAxisIndex: 1,
           step: "middle",
@@ -244,7 +240,7 @@ export const TaskSparklineCard = memo(function TaskSparklineCard({
         },
       ],
     };
-  }, [color, isDark, points, t]);
+  }, [color, isDark, points]);
 
   return (
     <Card ref={register(id) as any} className="group cursor-pointer" onClick={onOpen}>
@@ -255,21 +251,21 @@ export const TaskSparklineCard = memo(function TaskSparklineCard({
             {badge}
           </div>
           <div className="shrink-0 text-right text-[11px] text-muted-foreground">
-            <div>{hoursLabel} {t("sparkline.success")} {summary.successRate === null ? "-" : `${summary.successRate.toFixed(2)}%`}</div>
-            <div>{t("sparkline.latency")} {formatMs(summary.avgLatencyMs)}</div>
+            <div>{hoursLabel} 成功率 {summary.successRate === null ? "-" : `${summary.successRate.toFixed(2)}%`}</div>
+            <div>平均延迟 {formatMs(summary.avgLatencyMs)}</div>
           </div>
         </div>
       </CardHeader>
       <CardContent className="px-4 pb-4">
         <div className="h-[180px] w-full">
           {isError && !hasData ? (
-            <div className="flex h-full items-center justify-center text-xs text-muted-foreground">{t("sparkline.error")}</div>
+            <div className="flex h-full items-center justify-center text-xs text-muted-foreground">数据加载失败</div>
           ) : points === undefined ? (
             <div className="flex h-full items-center justify-center">
               <Loader2 className="h-4 w-4 animate-spin text-muted-foreground" />
             </div>
           ) : !hasData ? (
-            <div className="flex h-full items-center justify-center text-xs text-muted-foreground">{t("sparkline.empty")}</div>
+            <div className="flex h-full items-center justify-center text-xs text-muted-foreground">暂无监控数据</div>
           ) : (
             <PerformanceECharts
               option={option}

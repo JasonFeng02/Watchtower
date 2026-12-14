@@ -111,10 +111,10 @@ function ProbeBindingEditor({ taskId, isTenant, onClose }: {
       await apiPut(isTenant ? `/tenant/tasks/${taskId}/probes` : `/task/scheduled/${taskId}/probes`, { probeIds });
     },
     onSuccess: () => {
-      toast.success("Probe assignments updated");
+      toast.success("探针关联已更新");
       onClose();
     },
-    onError: (err: any) => toast.error(`Update failed: ${err.message}`),
+    onError: (err: any) => toast.error(`更新失败: ${err.message}`),
     onSettled: () => {
       qc.invalidateQueries({ queryKey: queryKeys.tasks.all() });
       qc.invalidateQueries({ queryKey: queryKeys.probes.all() });
@@ -156,11 +156,11 @@ function ProbeBindingEditor({ taskId, isTenant, onClose }: {
       <DialogContent className="sm:max-w-[1000px] flex flex-col max-h-[90vh] p-0 gap-0 overflow-hidden">
         <DialogHeader className="p-6 pb-2 border-b border-border bg-background">
           <div className="flex items-center justify-between">
-            <DialogTitle className="text-lg">Assign probes</DialogTitle>
+            <DialogTitle className="text-lg">关联探针</DialogTitle>
             <div className="relative w-64">
               <Search className="absolute left-2.5 top-2.5 h-4 w-4" />
               <Input
-                placeholder="Search probes by name"
+                placeholder="搜索探针名称"
                 className="pl-8 h-9"
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
@@ -184,26 +184,26 @@ function ProbeBindingEditor({ taskId, isTenant, onClose }: {
                         onCheckedChange={handleToggleAll}
                       />
                     </TableHead>
-                    <TableHead>Probe name</TableHead>
-                    <TableHead className="w-[80px] text-center">Status</TableHead>
+                    <TableHead>探针名称</TableHead>
+                    <TableHead className="w-[80px] text-center">状态</TableHead>
                     {isTenant ? (
                       <>
-                        <TableHead className="w-[140px] text-center">Region</TableHead>
-                        <TableHead className="w-[110px] text-center">Tasks</TableHead>
+                        <TableHead className="w-[140px] text-center">区域</TableHead>
+                        <TableHead className="w-[110px] text-center">下属任务数</TableHead>
                       </>
                     ) : (
                       <>
                         <TableHead className="w-[120px] text-center">
-                          IP address
+                          IP地址
                         </TableHead>
-                        <TableHead>Location</TableHead>
+                        <TableHead>地址/位置</TableHead>
                         <TableHead className="w-[100px] text-center">
-                          Tasks
+                          下属任务数
                         </TableHead>
                         <TableHead className="w-[100px] text-center">
-                          Version
+                          软件版本
                         </TableHead>
-                        <TableHead className="w-[160px] ">Last updated</TableHead>
+                        <TableHead className="w-[160px] ">最后更新时间</TableHead>
                       </>
                     )}
                   </TableRow>
@@ -218,14 +218,14 @@ function ProbeBindingEditor({ taskId, isTenant, onClose }: {
                   ) : readError || !currentTask ? (
                     <TableRow>
                       <TableCell colSpan={isTenant ? 5 : 8} className="h-32 text-center">
-                        <span role="alert">{readError?.message || "Task not found"}</span>
-                        <Button variant="link" onClick={() => { retryTasks(); retryProbes(); }}>Retry</Button>
+                        <span role="alert">{readError?.message || "找不到该任务"}</span>
+                        <Button variant="link" onClick={() => { retryTasks(); retryProbes(); }}>重试</Button>
                       </TableCell>
                     </TableRow>
                   ) : filteredProbes.length === 0 ? (
                     <TableRow>
                       <TableCell colSpan={isTenant ? 5 : 8} className="h-32 text-center">
-                        No probes found
+                        未找到探针
                       </TableCell>
                     </TableRow>
                   ) : (
@@ -252,12 +252,12 @@ function ProbeBindingEditor({ taskId, isTenant, onClose }: {
                               <span>{probe.name}</span>
                               {!selectable && (
                                 <Badge variant="secondary" className="text-[10px]">
-                                  Unavailable
+                                  不可用
                                 </Badge>
                               )}
                               {isTenant && selectable && probe?.executable === false && (
                                 <Badge variant="outline" className="text-[10px]">
-                                  Probe update required
+                                  需升级探针执行
                                 </Badge>
                               )}
                             </div>
@@ -268,14 +268,14 @@ function ProbeBindingEditor({ taskId, isTenant, onClose }: {
                                 variant="outline"
                                 className="border-emerald-500/30 bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 font-medium text-xs px-1.5 py-0 rounded flex items-center justify-center gap-1"
                               >
-                                Online
+                                在线
                               </Badge>
                             ) : (
                               <Badge
                                 variant="outline"
                                 className="border-destructive/30 bg-destructive/10 text-destructive font-medium text-xs px-1.5 py-0 rounded flex items-center justify-center gap-1"
                               >
-                                Offline
+                                离线
                               </Badge>
                             )}
                           </TableCell>
@@ -294,7 +294,7 @@ function ProbeBindingEditor({ taskId, isTenant, onClose }: {
                                 {probe.ip || "-"}
                               </TableCell>
                               <TableCell className="text-sm">
-                                {probe.addr || "None"}
+                                {probe.addr || "暂无"}
                               </TableCell>
                               <TableCell className="text-center text-foreground font-medium">
                                 {probeTaskCounts[probe.id] || 0}
@@ -324,12 +324,12 @@ function ProbeBindingEditor({ taskId, isTenant, onClose }: {
         <DialogFooter className="p-4 border-t flex items-center sm:justify-between">
           <div className="text-xs pl-2 flex items-center gap-3">
             <span>
-              Selected: <span className="text-primary">{selectedIds.length}</span> /{" "}
-              {filteredProbes.length} probes
+              已选择 <span className="text-primary">{selectedIds.length}</span> /{" "}
+              {filteredProbes.length} 个探针
             </span>
             {isTenant && maxBoundProbes !== undefined && (
               <span className={overLimit ? "text-destructive font-medium" : "text-muted-foreground"}>
-                Limit per task: {maxBoundProbes}
+                单任务上限 {maxBoundProbes} 个
               </span>
             )}
           </div>
@@ -340,7 +340,7 @@ function ProbeBindingEditor({ taskId, isTenant, onClose }: {
               onClick={onClose}
               disabled={saveMut.isPending}
             >
-              Cancel
+              取消
             </Button>
             <Button
               onClick={() => saveMut.mutate(selectedIds)}
@@ -350,7 +350,7 @@ function ProbeBindingEditor({ taskId, isTenant, onClose }: {
               {saveMut.isPending && (
                 <Loader2 className="mr-2 h-4 w-4 animate-spin" />
               )}
-              Save
+              确定
             </Button>
           </div>
         </DialogFooter>

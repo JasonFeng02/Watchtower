@@ -58,7 +58,7 @@ export function parseTimestampMs(value: any): number {
 export function getProbeName(probe: any, probeId?: string): string {
   return (
     pickText(probe?.name, probe?.probeName, probe?.probe_name, probe?.displayName, probe?.display_name) ||
-    (probeId ? `Probe #${probeId}` : "-")
+    (probeId ? `探针-${probeId}` : "-")
   );
 }
 

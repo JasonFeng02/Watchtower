@@ -9,7 +9,7 @@ x-logging: &default-logging
 
 services:
   watchtower-server:
-    image: harbor.fung.tel/watchtower-public/watchtower-server:4.5.4@sha256:c5793f5c2852b49c155369cfd3ec96ff548165a8d2130589e8c75e681437d607
+    image: harbor.fung.tel/watchtower-public/watchtower-server:4.5.5@sha256:3d290b8f67e257b26fea911bc22f989f281612d45306e899b012bf1e64cd5c60
     logging: *default-logging
     expose:
       - "3000"
@@ -81,7 +81,7 @@ services:
   # GET /containers/{id}/stats reach dockerd. It is the only service with the
   # Docker socket and it has no network.
   watchtower-docker-proxy:
-    image: harbor.fung.tel/watchtower-public/watchtower-server:4.5.4@sha256:c5793f5c2852b49c155369cfd3ec96ff548165a8d2130589e8c75e681437d607
+    image: harbor.fung.tel/watchtower-public/watchtower-server:4.5.5@sha256:3d290b8f67e257b26fea911bc22f989f281612d45306e899b012bf1e64cd5c60
     entrypoint: ["/app/container-monitor", "docker-proxy"]
     user: "0:10001"
     network_mode: none
@@ -105,7 +105,7 @@ services:
     restart: always
 
   watchtower-container-monitor:
-    image: harbor.fung.tel/watchtower-public/watchtower-server:4.5.4@sha256:c5793f5c2852b49c155369cfd3ec96ff548165a8d2130589e8c75e681437d607
+    image: harbor.fung.tel/watchtower-public/watchtower-server:4.5.5@sha256:3d290b8f67e257b26fea911bc22f989f281612d45306e899b012bf1e64cd5c60
     entrypoint: ["/app/container-monitor"]
     user: "10001:10001"
     network_mode: none
@@ -125,7 +125,7 @@ services:
       - watchtower-docker-proxy
 
   watchtower-fe:
-    image: harbor.fung.tel/watchtower-public/watchtower-fe:4.5.4@sha256:3bbf159fce0f1b7e25a8347d54874833555b244b1f5cbc213a7f8f9dd3e4c65a
+    image: harbor.fung.tel/watchtower-public/watchtower-fe:4.5.5@sha256:4612598fb9aba7d44ed6c3998d829c0d33c39cc9c5eedced8381c4afa4eede6b
     logging: *default-logging
     networks:
       default:

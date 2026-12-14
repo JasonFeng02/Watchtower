@@ -91,7 +91,7 @@ function taskTypeKey(task: TaskChoice) {
 }
 
 export function ProbePage() {
-  const { t } = useTranslation(undefined, { lng: "en-US" });
+  const { t } = useTranslation();
   const qc = useQueryClient();
   const navigate = useNavigate();
 
@@ -162,11 +162,11 @@ export function ProbePage() {
     const sp = (Array.isArray(siteProbes) ? siteProbes : []).find(
       (x: any) => x.probeId === probeId,
     );
-    if (!sp) return "None";
+    if (!sp) return "暂无";
     const site = (Array.isArray(sites) ? sites : []).find(
       (s: any) => s.id === sp.siteId,
     );
-    return site ? site.name : "Unknown";
+    return site ? site.name : "未知";
   };
 
   const taskIdsByProbe = useMemo(() => {
@@ -192,12 +192,12 @@ export function ProbePage() {
           siteId: parseInt(selectedSiteId),
         }).catch((e) => console.error(e));
       }
-      toast.success("Probe created");
+      toast.success("探针创建成功");
       qc.invalidateQueries({ queryKey: ["probes"] });
       qc.invalidateQueries({ queryKey: ["site-probes"] });
       setDialogOpen(false);
     },
-    onError: (err: any) => toast.error(`Creation failed: ${err.message}`),
+    onError: (err: any) => toast.error(`创建失败: ${err.message}`),
   });
 
   const updateMut = useMutation({
@@ -221,31 +221,31 @@ export function ProbePage() {
           }).catch((e) => console.error(e));
         }
       }
-      toast.success("Probe updated");
+      toast.success("探针更新成功");
       qc.invalidateQueries({ queryKey: ["probes"] });
       qc.invalidateQueries({ queryKey: ["site-probes"] });
       setDialogOpen(false);
     },
-    onError: (err: any) => toast.error(`Update failed: ${err.message}`),
+    onError: (err: any) => toast.error(`更新失败: ${err.message}`),
   });
 
   const deleteMut = useMutation({
     mutationFn: (id: number) => apiDelete(`/prober/${id}`),
     onSuccess: () => {
-      toast.success("Probe deleted");
+      toast.success("探针已删除");
       qc.invalidateQueries({ queryKey: queryKeys.tasks.all() });
       qc.invalidateQueries({ queryKey: ["probes"] });
       qc.invalidateQueries({ queryKey: ["site-probes"] });
       setDeleteConfirmId(null);
     },
-    onError: (err: any) => toast.error(`Delete failed: ${err.message}`),
+    onError: (err: any) => toast.error(`删除失败: ${err.message}`),
   });
 
   const notifySyncMut = useMutation({
     mutationFn: (probeId: number) =>
       apiPost(`/prober/${probeId}/notify`, { type: "notifySyncTasks" }),
-    onSuccess: () => toast.success("Sync notification sent"),
-    onError: (err: any) => toast.error(`Could not send sync notification: ${err.message}`),
+    onSuccess: () => toast.success("同步通知已发送"),
+    onError: (err: any) => toast.error(`通知失败: ${err.message}`),
   });
 
   const saveTaskAssociationsMut = useMutation({
@@ -254,14 +254,14 @@ export function ProbePage() {
         taskIds: Array.from(new Set(nextTaskIds)).sort((left, right) => left - right),
       }),
     onSuccess: () => {
-      toast.success("Task assignments updated");
+      toast.success("任务关联已更新");
       handleCloseTaskDialog();
     },
     onSettled: (_data, _error, { probeId }) => {
       qc.invalidateQueries({ queryKey: queryKeys.tasks.all() });
       qc.invalidateQueries({ queryKey: ["probe-diagnostics", probeId] });
     },
-    onError: (err: any) => toast.error(`Could not update task assignments: ${err.message}`),
+    onError: (err: any) => toast.error(`更新关联失败: ${err.message}`),
   });
 
   // Handlers
@@ -317,8 +317,8 @@ export function ProbePage() {
   };
 
   const handleSubmit = () => {
-    if (!probeForm.name) return toast.error("Enter a probe name");
-    if (!probeForm.customIp) return toast.error("Enter the IP address for this probe");
+    if (!probeForm.name) return toast.error("请输入探针名称");
+    if (!probeForm.customIp) return toast.error("请输入绑定的IP地址");
 
     editingProbe
       ? updateMut.mutate({ id: editingProbe.id, ...probeForm })
@@ -328,9 +328,9 @@ export function ProbePage() {
   const handleCopy = async (text: string) => {
     try {
       await copyText(text);
-      toast.success("Copied to clipboard");
+      toast.success("已复制到剪贴板");
     } catch {
-      toast.error("Could not copy to the clipboard");
+      toast.error("复制失败");
     }
   };
 
@@ -373,10 +373,10 @@ export function ProbePage() {
   }, [tasks]);
 
   const tenantNames = useMemo(() => {
-    const names = new Map<number, string>([[0, "Platform tasks"]]);
+    const names = new Map<number, string>([[0, "平台任务"]]);
     tenantQuery.data?.forEach(({ id, name }) => names.set(id, name));
     tasks.forEach(({ tenantId }) => {
-      if (tenantId && !names.has(tenantId)) names.set(tenantId, `Tenant #${tenantId}`);
+      if (tenantId && !names.has(tenantId)) names.set(tenantId, `租户 #${tenantId}`);
     });
     return names;
   }, [tasks, tenantQuery.data]);
@@ -439,20 +439,20 @@ export function ProbePage() {
   return (
     <div className="page-shell overflow-hidden">
       <div className="page-header">
-        <h2 className="page-title">{t("probe.title")}</h2>
+        <h2 className="page-title">探针</h2>
         <div className="flex items-center gap-2">
           <div className="relative">
             <Search className="absolute left-2.5 top-2.5 h-4 w-4" />
             <Input
               type="search"
-              placeholder="Search probes by name"
+              placeholder="探针名称搜索"
               className="pl-8 w-[220px] bg-background border-input"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
             />
           </div>
           <Button onClick={handleOpenNew} className="px-6">
-            Create
+            创建
           </Button>
         </div>
       </div>
@@ -463,15 +463,15 @@ export function ProbePage() {
           <Table>
             <TableHeader>
               <TableRow>
-                <TableHead className="px-4">Probe name</TableHead>
-                <TableHead className="w-[100px]">Status</TableHead>
-                <TableHead className="w-[130px]">IP address</TableHead>
-                <TableHead className="w-[120px]">Location</TableHead>
-                <TableHead className="w-[100px]">Tasks</TableHead>
-                <TableHead className="w-[120px]">Version</TableHead>
-                <TableHead className="w-[160px]">Last updated</TableHead>
-                <TableHead className="w-[200px]">Token and deployment</TableHead>
-                <TableHead className="text-center w-[120px]">Actions</TableHead>
+                <TableHead className="px-4">探针名称</TableHead>
+                <TableHead className="w-[100px]">状态</TableHead>
+                <TableHead className="w-[130px]">IP地址</TableHead>
+                <TableHead className="w-[120px]">地址/位置</TableHead>
+                <TableHead className="w-[100px]">关联任务数</TableHead>
+                <TableHead className="w-[120px]">软件版本</TableHead>
+                <TableHead className="w-[160px]">最后更新时间</TableHead>
+                <TableHead className="w-[200px]">密钥与部署</TableHead>
+                <TableHead className="text-center w-[120px]">操作</TableHead>
               </TableRow>
             </TableHeader>
             <TableBody>
@@ -484,7 +484,7 @@ export function ProbePage() {
               ) : filteredProbes.length === 0 ? (
                 <TableRow>
                   <TableCell colSpan={9} className="h-32 text-center">
-                    No probes found
+                    暂无数据
                   </TableCell>
                 </TableRow>
               ) : (
@@ -498,10 +498,10 @@ export function ProbePage() {
                             variant="destructive"
                             className="h-5 px-1.5 text-[10px]"
                             title={
-                              probe.licenseInvalidReason || "This probe is not available under the current license"
+                              probe.licenseInvalidReason || "该探针当前已失效"
                             }
                           >
-                            Inactive
+                            已失效
                           </Badge>
                         )}
                       </div>
@@ -509,11 +509,11 @@ export function ProbePage() {
                     <TableCell>
                       {probe.status === "online" ? (
                         <Badge className="bg-emerald-500/15 text-emerald-600 border border-emerald-500/20 font-normal">
-                          Online
+                          在线
                         </Badge>
                       ) : (
                         <Badge className="bg-destructive/15 text-destructive border border-destructive/20 font-normal">
-                          Offline
+                          离线
                         </Badge>
                       )}
                     </TableCell>
@@ -534,11 +534,11 @@ export function ProbePage() {
                         size="sm"
                         className="h-7 px-2 text-xs gap-1 hover:bg-muted font-normal"
                         disabled={taskQuery.isPending || taskQuery.isFetching && taskQuery.isError}
-                        aria-label={taskQuery.isError ? "Retry loading task assignments" : `Manage tasks for ${probe.name}`}
+                        aria-label={taskQuery.isError ? "重试加载任务关联" : `管理 ${probe.name} 的关联任务`}
                         onClick={() => taskQuery.isError ? taskQuery.refetch() : handleOpenTasks(probe)}
                       >
                         <Monitor className="h-3 w-3 opacity-60" />{" "}
-                        {taskQuery.isError ? "Retry" : taskQuery.isPending ? "Loading" : (taskIdsByProbe.get(probe.id)?.length ?? 0)}
+                        {taskQuery.isError ? "重试" : taskQuery.isPending ? "加载中" : (taskIdsByProbe.get(probe.id)?.length ?? 0)}
                       </Button>
                     </TableCell>
                     <TableCell className="text-sm">
@@ -560,7 +560,7 @@ export function ProbePage() {
                         }}>
                           <PopoverTrigger asChild>
                             <Button
-                              aria-label="Deployment script"
+                              aria-label="部署脚本"
                               variant="ghost"
                               size="icon"
                               className="h-7 w-7 hover:text-foreground"
@@ -574,27 +574,27 @@ export function ProbePage() {
                           >
                             <div className="space-y-4">
                               <div className="flex flex-wrap items-center justify-between gap-2">
-                                <h4 className="text-sm">Deployment script</h4>
+                                <h4 className="text-sm">部署脚本</h4>
                                 <Select value={deployMode} onValueChange={(v) => setDeployMode(v === "isolated" ? "isolated" : "shared")}>
-                                  <SelectTrigger aria-label="Network mode for the new probe" className="h-8 w-52 max-w-full"><SelectValue /></SelectTrigger>
+                                  <SelectTrigger aria-label="新增探针网络模式" className="h-8 w-40 max-w-full"><SelectValue /></SelectTrigger>
                                   <SelectContent>
-                                    <SelectItem value="shared">Shared host network</SelectItem>
-                                    <SelectItem value="isolated">Dedicated interface</SelectItem>
+                                    <SelectItem value="shared">共享宿主网络</SelectItem>
+                                    <SelectItem value="isolated">独立网卡</SelectItem>
                                   </SelectContent>
                                 </Select>
                               </div>
 
                               {!deployOverHttps ? (
                                 <div role="alert" className="rounded border border-red-500/50 bg-red-500/10 p-3 text-xs text-red-300">
-                                  Open the console over HTTPS to get the probe installation command.
+                                  请通过 HTTPS 访问控制台，获取探针安装命令。
                                 </div>
                               ) : null}
                               {deployOverHttps && installCA.isFetching ? (
-                                <Loader2 aria-label="Loading installation trust settings" className="h-4 w-4 animate-spin" />
+                                <Loader2 aria-label="正在获取安装信任配置" className="h-4 w-4 animate-spin" />
                               ) : deployOverHttps && !deployScript ? (
                                 <div role="alert" className="flex items-center justify-between text-xs text-red-300">
-                                  Installation trust settings or probe credentials unavailable
-                                  <Button variant="ghost" size="icon" aria-label="Retry" onClick={() => installCA.refetch()}><RefreshCw className="h-4 w-4" /></Button>
+                                  安装信任配置或探针凭据不可用
+                                  <Button variant="ghost" size="icon" aria-label="重试" onClick={() => installCA.refetch()}><RefreshCw className="h-4 w-4" /></Button>
                                 </div>
                               ) : deployOverHttps ? (
                               <div className="relative group/code">
@@ -605,7 +605,7 @@ export function ProbePage() {
                                   size="icon"
                                   variant="ghost"
                                   className="absolute right-1.5 top-1.5 h-8 w-8 text-zinc-400 hover:text-white hover:bg-zinc-800"
-                                  aria-label="Copy deployment command"
+                                  aria-label="复制部署命令"
                                   onClick={() => handleCopy(deployScript)}
                                 >
                                   <Copy className="h-3.5 w-3.5" />
@@ -613,7 +613,7 @@ export function ProbePage() {
                               </div>
                               ) : null}
                               <p className="text-[11px] text-zinc-400">
-                                {installCA.data?.ca ? "The installation CA is included. No system trust store changes are needed. " : "HTTPS uses the system trust store. "}Keep this command private. It contains probe credentials. Reinstalling preserves the existing network.
+                                {installCA.data?.ca ? "已包含本实例的安装 CA，无需导入系统信任库。" : "HTTPS 使用系统信任库。"}命令含探针凭据，请勿分享。重装保留原网络。
                               </p>
                             </div>
                           </PopoverContent>
@@ -633,7 +633,7 @@ export function ProbePage() {
                               <Pencil className="h-4 w-4" />
                             </Button>
                           </TooltipTrigger>
-                          <TooltipContent>Edit</TooltipContent>
+                          <TooltipContent>编辑</TooltipContent>
                         </Tooltip>
                         <Tooltip>
                           <TooltipTrigger asChild>
@@ -646,7 +646,7 @@ export function ProbePage() {
                               <RefreshCw className="h-4 w-4" />
                             </Button>
                           </TooltipTrigger>
-                          <TooltipContent>Request task sync</TooltipContent>
+                          <TooltipContent>通知同步任务</TooltipContent>
                         </Tooltip>
                         <Tooltip>
                           <TooltipTrigger asChild>
@@ -664,7 +664,7 @@ export function ProbePage() {
                               <Activity className="h-4 w-4" />
                             </Button>
                           </TooltipTrigger>
-                          <TooltipContent>Diagnostics</TooltipContent>
+                          <TooltipContent>诊断</TooltipContent>
                         </Tooltip>
                         <Tooltip>
                           <TooltipTrigger asChild>
@@ -677,7 +677,7 @@ export function ProbePage() {
                               <Trash2 className="h-4 w-4" />
                             </Button>
                           </TooltipTrigger>
-                          <TooltipContent>Delete</TooltipContent>
+                          <TooltipContent>删除</TooltipContent>
                         </Tooltip>
                       </div>
                     </TableCell>
@@ -689,7 +689,6 @@ export function ProbePage() {
         </ScrollArea>
       </Card>
       <TablePagination
-        language="en-US"
         className="px-4"
         page={page}
         pageSize={pageSize}
@@ -714,14 +713,14 @@ export function ProbePage() {
         <DialogContent className="sm:max-w-4xl h-[min(660px,90dvh)] flex flex-col gap-0 p-0 overflow-hidden">
           <div className="p-6 border-b">
             <DialogHeader>
-              <DialogTitle className="text-xl">Assigned tasks</DialogTitle>
+              <DialogTitle className="text-xl">关联任务</DialogTitle>
               <DialogDescription className="mt-1">{activeProbeForTasks?.name}</DialogDescription>
             </DialogHeader>
             <div className="relative mt-4">
               <Search className="absolute left-2.5 top-2.5 h-4 w-4" />
               <Input
-                aria-label="Search by task name or description"
-                placeholder="Search by task name or description"
+                aria-label="搜索任务名称或描述"
+                placeholder="搜索任务名称或描述"
                 className="pl-8 h-9"
                 value={taskSearchQuery}
                 onChange={(e) => setTaskSearchQuery(e.target.value)}
@@ -729,22 +728,22 @@ export function ProbePage() {
             </div>
             <div className="mt-3 grid gap-2 sm:grid-cols-2">
               <Select value={taskTenantFilter} onValueChange={setTaskTenantFilter}>
-                <SelectTrigger aria-label="Filter by tenant">
-                  <SelectValue placeholder="Filter by tenant" />
+                <SelectTrigger aria-label="筛选租户">
+                  <SelectValue placeholder="筛选租户" />
                 </SelectTrigger>
                 <SelectContent>
-                  <SelectItem value="all">All tenants</SelectItem>
+                  <SelectItem value="all">全部租户</SelectItem>
                   {Array.from(tenantNames, ([id, name]) => (
                     <SelectItem key={id} value={String(id)}>{name}</SelectItem>
                   ))}
                 </SelectContent>
               </Select>
               <Select value={taskTypeFilter} onValueChange={setTaskTypeFilter}>
-                <SelectTrigger aria-label="Filter by task type">
-                  <SelectValue placeholder="Filter by task type" />
+                <SelectTrigger aria-label="筛选任务类型">
+                  <SelectValue placeholder="筛选任务类型" />
                 </SelectTrigger>
                 <SelectContent>
-                  <SelectItem value="all">All task types</SelectItem>
+                  <SelectItem value="all">全部任务类型</SelectItem>
                   {taskTypeOptions.map((type) => (
                     <SelectItem key={type} value={type}>{getTaskTypeLabel(type)}</SelectItem>
                   ))}
@@ -753,8 +752,8 @@ export function ProbePage() {
             </div>
             {tenantQuery.isError && (
               <p role="alert" className="mt-2 text-xs text-muted-foreground">
-                Could not load tenant names. Showing IDs instead.
-                <button className="ml-1 underline" onClick={() => tenantQuery.refetch()}>Retry</button>
+                租户名称加载失败，当前按 ID 显示。
+                <button className="ml-1 underline" onClick={() => tenantQuery.refetch()}>重试</button>
               </p>
             )}
           </div>
@@ -764,7 +763,7 @@ export function ProbePage() {
                 <TableRow>
                   <TableHead className="w-[50px]">
                     <Checkbox
-                      aria-label="Select all matches"
+                      aria-label="全选筛选结果"
                       disabled={!filteredTaskIds.length || saveTaskAssociationsMut.isPending}
                       checked={
                         filteredTaskSelectionIndeterminate
@@ -776,14 +775,14 @@ export function ProbePage() {
                       }
                     />
                   </TableHead>
-                  <TableHead>Task name</TableHead>
-                  <TableHead className="w-[120px]">Tenant</TableHead>
-                  <TableHead className="w-[110px]">Type</TableHead>
-                  <TableHead>Description</TableHead>
+                  <TableHead>任务名称</TableHead>
+                  <TableHead className="w-[120px]">租户</TableHead>
+                  <TableHead className="w-[110px]">类型</TableHead>
+                  <TableHead>描述</TableHead>
                   <TableHead className="w-[80px] text-center">
-                    Assigned probes
+                    关联探针
                   </TableHead>
-                  <TableHead className="w-[160px]">Last updated</TableHead>
+                  <TableHead className="w-[160px]">最后更新时间</TableHead>
                 </TableRow>
               </TableHeader>
               <TableBody>
@@ -792,10 +791,10 @@ export function ProbePage() {
                     <TableCell colSpan={7} className="h-32 text-center">
                       {taskQuery.isError ? (
                         <span role="alert">
-                          Could not load tasks
-                          <Button variant="link" onClick={() => taskQuery.refetch()}>Retry</Button>
+                          任务列表加载失败
+                          <Button variant="link" onClick={() => taskQuery.refetch()}>重试</Button>
                         </span>
-                      ) : taskQuery.isPending ? "Loading tasks..." : "No matching tasks"}
+                      ) : taskQuery.isPending ? "正在加载任务…" : "没有符合条件的任务"}
                     </TableCell>
                   </TableRow>
                 ) : (
@@ -811,7 +810,7 @@ export function ProbePage() {
                       >
                         <TableCell>
                           <Checkbox
-                            aria-label={`Assign ${task.name}`}
+                            aria-label={`关联 ${task.name}`}
                             disabled={saveTaskAssociationsMut.isPending}
                             checked={isChecked}
                             onCheckedChange={(checked) => {
@@ -854,8 +853,8 @@ export function ProbePage() {
           </div>
           <DialogFooter className="border-t p-4 flex items-center sm:justify-between">
             <div className="text-xs">
-              Selected:{" "}
-              <span className="text-primary">{selectedTaskIds.length}</span> · Matches: {filteredTasks.length}
+              已选择{" "}
+              <span className="text-primary">{selectedTaskIds.length}</span> 个任务 · 筛选结果 {filteredTasks.length} 个
             </div>
             <div className="flex items-center gap-2">
               <Button
@@ -869,7 +868,7 @@ export function ProbePage() {
                   saveTaskAssociationsMut.isPending
                 }
               >
-                {allFilteredTasksSelected ? "Clear matching selections" : "Select all matches"}
+                {allFilteredTasksSelected ? "取消全选筛选结果" : "全选筛选结果"}
               </Button>
               <Button
                 type="button"
@@ -877,7 +876,7 @@ export function ProbePage() {
                 onClick={handleCloseTaskDialog}
                 disabled={saveTaskAssociationsMut.isPending}
               >
-                Cancel
+                取消
               </Button>
               <Button
                 type="button"
@@ -897,7 +896,7 @@ export function ProbePage() {
                 {saveTaskAssociationsMut.isPending && (
                   <Loader2 className="mr-2 h-4 w-4 animate-spin" />
                 )}
-                Confirm
+                确认
               </Button>
             </div>
           </DialogFooter>
@@ -909,13 +908,13 @@ export function ProbePage() {
         <DialogContent className="sm:max-w-[480px]">
           <DialogHeader>
             <DialogTitle className="text-xl mb-2">
-              {editingProbe ? t("probe.editProbe") : t("probe.newProbe")}
+              {editingProbe ? "编辑探针" : "新建探针"}
             </DialogTitle>
           </DialogHeader>
           <div className="grid gap-4 py-2">
             <div className="grid gap-2">
               <Label htmlFor="probeName" className="text-foreground flex">
-                <span className="text-destructive mr-1">*</span> Probe name
+                <span className="text-destructive mr-1">*</span> 探针名称
               </Label>
               <Input
                 id="probeName"
@@ -923,14 +922,14 @@ export function ProbePage() {
                 onChange={(e) =>
                   setProbeForm({ ...probeForm, name: e.target.value })
                 }
-                placeholder="Enter a probe name"
+                placeholder="请输入探针名称"
                 className="bg-transparent"
               />
             </div>
 
             <div className="grid gap-2">
               <Label htmlFor="probeDesc" className="text-foreground">
-                Description
+                描述
               </Label>
               <Textarea
                 id="probeDesc"
@@ -938,14 +937,14 @@ export function ProbePage() {
                 onChange={(e) =>
                   setProbeForm({ ...probeForm, desc: e.target.value })
                 }
-                placeholder="Enter a description"
+                placeholder="请输入描述信息"
                 className="min-h-[100px] resize-none bg-transparent"
               />
             </div>
 
             <div className="grid gap-2">
               <Label htmlFor="probeCustomIp" className="text-foreground flex">
-                <span className="text-destructive mr-1">*</span> IP address
+                <span className="text-destructive mr-1">*</span> IP地址
               </Label>
               <Input
                 id="probeCustomIp"
@@ -953,21 +952,21 @@ export function ProbePage() {
                 onChange={(e) =>
                   setProbeForm({ ...probeForm, customIp: e.target.value })
                 }
-                placeholder="Enter an IP address"
+                placeholder="请输入IP地址"
                 className="bg-transparent"
               />
             </div>
 
             <div className="grid gap-2">
               <Label htmlFor="probeSite" className="text-foreground">
-                Location
+                地址/位置
               </Label>
               <Select value={selectedSiteId} onValueChange={setSelectedSiteId}>
                 <SelectTrigger className="w-full bg-transparent">
-                  <SelectValue placeholder="Select a site (optional)" />
+                  <SelectValue placeholder="请输入地址或位置描述（可选）" />
                 </SelectTrigger>
                 <SelectContent>
-                  <SelectItem value="none">No site</SelectItem>
+                  <SelectItem value="none">无关联站点</SelectItem>
                   {(Array.isArray(sites) ? sites : []).map((s: any) => (
                     <SelectItem key={s.id} value={String(s.id)}>
                       {s.name} ({s.slug})
@@ -991,7 +990,7 @@ export function ProbePage() {
               {(createMut.isPending || updateMut.isPending) && (
                 <Loader2 className="mr-2 h-4 w-4 animate-spin" />
               )}
-              Save
+              确定
             </Button>
           </DialogFooter>
         </DialogContent>
@@ -1004,9 +1003,9 @@ export function ProbePage() {
       >
         <AlertDialogContent>
           <AlertDialogHeader>
-            <AlertDialogTitle>Confirm deletion</AlertDialogTitle>
+            <AlertDialogTitle>确认删除</AlertDialogTitle>
             <AlertDialogDescription>
-              Delete this probe? This action cannot be undone.
+              确定要删除该探针吗？此操作不可撤销。
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
@@ -1016,10 +1015,10 @@ export function ProbePage() {
                 deleteConfirmId && deleteMut.mutate(deleteConfirmId)
               }
             >
-              Confirm deletion
+              确认删除
             </AlertDialogAction>
             <AlertDialogAction onClick={() => setDeleteConfirmId(null)}>
-              Cancel
+              取消
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>
