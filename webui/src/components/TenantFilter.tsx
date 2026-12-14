@@ -8,6 +8,7 @@ import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 
 interface TenantFilterProps {
+  language?: string;
   value: string;
   onChange: (tenantId: string) => void;
   label?: string;
@@ -15,8 +16,8 @@ interface TenantFilterProps {
   className?: string;
 }
 
-export function TenantFilter({ value, onChange, label, defaultLabel, className }: TenantFilterProps) {
-  const { t } = useTranslation();
+export function TenantFilter({ value, onChange, label, defaultLabel, className, language }: TenantFilterProps) {
+  const { t } = useTranslation(undefined, { lng: language });
   const id = useId();
   const { isAdmin } = useWorkspace();
   const tenants = useQuery({

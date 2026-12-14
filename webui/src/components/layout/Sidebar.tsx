@@ -74,7 +74,7 @@ export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
       items: [
         { label: t("nav.overview"), path: "/overview" },
         { label: t("nav.taskOverview"), path: "/task-overview" },
-        { label: t("nav.probeOverview"), path: "/probe-overview" },
+        { label: t("nav.probeOverview", { lng: "en-US" }), path: "/probe-overview" },
         { label: t("nav.siteProfile"), path: "/site-profile" },
       ],
     },
@@ -125,11 +125,11 @@ export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
       ],
     },
     {
-      label: t("nav.probeConfig"),
+      label: t("nav.probeConfig", { lng: "en-US" }),
       icon: Cpu,
       items: [
-        { label: t("nav.siteManage"), path: "/site" },
-        { label: "探针管理", path: "/prober" },
+        { label: t("nav.siteManage", { lng: "en-US" }), path: "/site" },
+        { label: t("nav.probeManage", { lng: "en-US" }), path: "/prober" },
       ],
     },
     {

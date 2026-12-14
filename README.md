@@ -1,36 +1,48 @@
 # WatchTower
 
-WatchTower 是分布式网络拨测与服务质量观测平台，帮助你持续检查不同地点的网络连通性和服务表现，及时发现故障并了解影响范围。
+English · [简体中文](README.zh-CN.md)
 
-你可以管理分布式探针和拨测任务，检查 Ping、HTTP、DNS、证书、WebSocket、下载与网站访问质量，查看历史趋势，配置告警，并通过状态页面展示服务状态。
+WatchTower is a distributed network probing and service quality monitoring platform. It continuously checks connectivity and service performance from multiple locations so you can detect outages early and see who is affected.
 
-社区版本默认配额为 3 个探针、20 个任务、最短任务间隔 60 秒，每个任务最多绑定 3 个探针。
+Manage probes and test schedules, run Ping, HTTP, DNS, certificate, WebSocket, download, and website performance checks, review historical trends, configure alerts, and share service status on a status page.
 
-正在化缘公共云版本的机房资源，用于官方Status Page。
+The community edition includes 3 probes and 20 tasks. The minimum interval is 60 seconds, and each task can use up to 3 probes.
 
-正在化缘探针的资源，用于探测社区呼声最高的站点并用于Status Page。
+We're looking for donated hosting resources to run the official public cloud status page.
 
-有意者欢迎邮箱联系jasonfeng1113@gmail.com并备注来意
-## 部署与升级
+We're also looking for volunteers to host probes that monitor the sites most requested by the community and publish the results on the status page.
 
-在 Linux amd64 服务器上以 root 执行以下命令。首次安装会询问管理员密码，后续执行同一命令自动升级并保留数据和配置。
+To help, email [jasonfeng1113@gmail.com](mailto:jasonfeng1113@gmail.com) and tell us what you'd like to contribute.
+
+## Installation and upgrades
+
+Run the following command as root on a Linux amd64 server. The first installation prompts you for an administrator password. Running the same command again upgrades the installation and preserves your data and configuration.
 
 ```sh
 bash -c "$(curl -fsSL https://raw.githubusercontent.com/JasonFeng02/Watchtower/main/install.sh)"
 ```
 
-新安装默认在 443 端口提供 HTTPS，80 端口跳转到 HTTPS，NATS 在 4222 端口使用 TLS。安装器根据服务器主机名和本机 IP 签发独立的 Web 与 NATS 证书。使用域名访问时，在安装命令末尾加 `-- install --server-base-url https://monitor.example.com/api/v1`，将域名替换为浏览器和探针实际使用的地址。
+Use `--tls-cert /path/fullchain.pem --tls-key /path/server.key` to supply a web certificate and its matching unencrypted private key. NATS uses the certificate authority (CA) created for this installation. The installer reuses existing certificates during upgrades. Use `--insecure-http` only for a new installation in an isolated environment that explicitly requires unencrypted connections. It enables plaintext HTTP and NATS. Probe installation and over-the-air (OTA) downloads still use HTTPS.
 
-从可信渠道将安装时显示的 CA 证书（默认位于 `/data/watchtower/tls/public/ca.crt`）加入浏览器和探针主机的系统信任库。在 Debian 或 Ubuntu 上，可将这份公钥证书保存为 `/usr/local/share/ca-certificates/watchtower.crt` 并运行 `update-ca-certificates`。随后用 `admin` 登录，在系统设置中填写探针可达的消息地址，例如 `tls://monitor.example.com:4222`，再创建探针并复制安装命令。
+### Multiple controllers and network options
 
-可用 `--tls-cert /path/fullchain.pem --tls-key /path/server.key` 提供 Web 证书和匹配的无口令私钥。NATS 使用本次安装的 CA。安装器升级时复用已有证书。仅在明确需要明文服务的隔离环境首次安装时使用 `--insecure-http`，此时 HTTP 访问与明文 NATS 均开放，探针安装和 OTA 下载仍使用 HTTPS。
+Each instance uses its own installation CA for the built-in NATS service. The controller supplies each probe with its own trust settings through the installation script.
 
-## 通过 Codex 接入 MCP
+To share the host network, run each controller's deployment command on the same machine. Each probe identity has a separate connection, scheduler, task snapshot, and upload queue. If a new identity needs a dedicated interface, select **Dedicated interface** in **Deployment script** before copying the command. Follow the prompts to choose DHCPv4 or a static IP address. Reinstalling an existing identity preserves its network settings.
 
-部署包含 MCP 的主控和前端后，Codex 可通过实例的 `/mcp` 地址直接查询任务、探针和告警。在启动 Codex 的环境中设置个人 API Token `WATCHTOWER_API_TOKEN`，将示例域名替换为自己的 WatchTower 域名。
+```sh
+sudo watchtower status
+sudo watchtower doctor
+# For other probes, use the full identifier shown by status.
+sudo watchtower doctor --controller extra/probe-0123456789abcdef
+```
+
+## Connect Codex to WatchTower via MCP
+
+Once you deploy the controller and web interface with MCP support, Codex can query tasks, probes, and alerts through the instance's `/mcp` endpoint. Set `WATCHTOWER_API_TOKEN` to your personal API token in the environment where you launch Codex. Replace the example domain with your WatchTower domain.
 
 ```sh
 codex mcp add watchtower --url https://watchtower.example.com/mcp --bearer-token-env-var WATCHTOWER_API_TOKEN
 ```
 
-WatchTower 的前端源码及安装材料采用[双重许可](LICENSE)：非商业用途免费，企业内部业务使用及其他商业用途需取得商业授权。主控与探针以官方二进制制品交付。商业授权请联系 [jasonfeng@fung.tel](mailto:jasonfeng@fung.tel)。
+WatchTower's source code and installation materials are [dual-licensed](LICENSE). Noncommercial use is free. Commercial use requires a commercial license. For licensing inquiries, contact [jasonfeng@fung.tel](mailto:jasonfeng@fung.tel).

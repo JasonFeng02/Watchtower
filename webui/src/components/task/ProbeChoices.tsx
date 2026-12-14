@@ -11,7 +11,7 @@ export interface TenantProbe {
   licenseInvalidReason?: string;
 }
 
-export function ProbeChoices({ probes, selected, onChange, limit, label = "执行探针" }: {
+export function ProbeChoices({ probes, selected, onChange, limit, label = "Probes" }: {
   probes: TenantProbe[];
   selected: number[];
   onChange: (ids: number[]) => void;
@@ -21,9 +21,9 @@ export function ProbeChoices({ probes, selected, onChange, limit, label = "执�
   return (
     <fieldset className="grid gap-2">
       <legend className="mb-2 text-sm font-medium">
-        {label}{limit !== undefined && <span className="ml-2 font-normal text-muted-foreground">已选 {selected.length} / {limit}</span>}
+        {label}{limit !== undefined && <span className="ml-2 font-normal text-muted-foreground">Selected: {selected.length} / {limit}</span>}
       </legend>
-      {!probes.length && <p className="text-sm text-muted-foreground">暂无可选探针</p>}
+      {!probes.length && <p className="text-sm text-muted-foreground">No probes available</p>}
       <div className="grid max-h-48 gap-2 overflow-y-auto sm:grid-cols-2">
         {probes.map(probe => (
           <label key={probe.id} className="flex items-start gap-3 rounded-md border p-3 text-sm">
@@ -33,9 +33,9 @@ export function ProbeChoices({ probes, selected, onChange, limit, label = "执�
                 onChange(event.target.checked ? [...selected, probe.id] : selected.filter(id => id !== probe.id));
               }} />
             <span>
-              <span className="block font-medium">{probe.name || ("探针 #" + probe.id)}</span>
+              <span className="block font-medium">{probe.name || ("Probe #" + probe.id)}</span>
               <span className="text-xs text-muted-foreground">
-                {[probe.region, probe.available === false && "需升级探针或调整授权", probe.licenseInvalid && (probe.licenseInvalidReason || "超出实例授权"), typeof probe.online === "boolean" && (probe.online ? "在线" : "离线")].filter(Boolean).join(" · ")}
+                {[probe.region, probe.available === false && "Upgrade the probe or review the license", probe.licenseInvalid && (probe.licenseInvalidReason || "Instance license limit exceeded"), typeof probe.online === "boolean" && (probe.online ? "Online" : "Offline")].filter(Boolean).join(" · ")}
               </span>
             </span>
           </label>

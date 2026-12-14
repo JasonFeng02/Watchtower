@@ -7,8 +7,10 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { cn } from "@/lib/utils";
+import { useTranslation } from "react-i18next";
 
 interface TablePaginationProps {
+  language?: string;
   page: number;
   pageSize: number;
   total: number;
@@ -22,6 +24,7 @@ interface TablePaginationProps {
 const DEFAULT_PAGE_SIZE_OPTIONS = [50, 100, 200, 500];
 
 export function TablePagination({
+  language,
   page,
   pageSize,
   total,
@@ -31,6 +34,7 @@ export function TablePagination({
   className,
   pageSizeOptions = DEFAULT_PAGE_SIZE_OPTIONS,
 }: TablePaginationProps) {
+  const { t } = useTranslation(undefined, { lng: language });
   return (
     <div
       className={cn(
@@ -39,11 +43,10 @@ export function TablePagination({
       )}
     >
       <div className="text-sm text-muted-foreground">
-        符合条件的查询结果共{" "}
-        <span className="font-medium text-foreground">{total}</span> 条
+        {t("pagination.results", { count: total })}
       </div>
       <div className="flex items-center gap-2">
-        <span className="text-sm text-muted-foreground">每页</span>
+        <span className="text-sm text-muted-foreground">{t("pagination.perPage")}</span>
         <Select
           value={String(pageSize)}
           onValueChange={(v) => onPageSizeChange(Number(v))}
@@ -54,7 +57,7 @@ export function TablePagination({
           <SelectContent>
             {pageSizeOptions.map((size) => (
               <SelectItem key={size} value={String(size)}>
-                {size} 条
+                {t("pagination.rows", { count: size })}
               </SelectItem>
             ))}
           </SelectContent>
@@ -65,10 +68,10 @@ export function TablePagination({
           onClick={() => onPageChange(Math.max(1, page - 1))}
           disabled={page <= 1}
         >
-          上一页
+          {t("pagination.previous")}
         </Button>
         <span className="min-w-[88px] text-center text-sm text-muted-foreground">
-          第 {page} / {totalPages} 页
+          {t("pagination.page", { page, totalPages })}
         </span>
         <Button
           variant="outline"
@@ -76,7 +79,7 @@ export function TablePagination({
           onClick={() => onPageChange(Math.min(totalPages, page + 1))}
           disabled={page >= totalPages}
         >
-          下一页
+          {t("pagination.next")}
         </Button>
       </div>
     </div>

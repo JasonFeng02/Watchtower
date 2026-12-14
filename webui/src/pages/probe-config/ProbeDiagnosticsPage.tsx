@@ -68,12 +68,12 @@ function formatTime(timestamp?: string | null) {
 
 function taskTypeName(type: string) {
   const label = getTaskTypeLabel(type);
-  return label === "-" ? type || "未知" : label;
+  return label === "-" ? type || "Unknown" : label;
 }
 
 function formatConcurrency(limit?: number | null) {
-  if (limit == null) return "未上报";
-  return limit === 0 ? "不限" : limit;
+  if (limit == null) return "Not reported";
+  return limit === 0 ? "Unlimited" : limit;
 }
 
 function InfoRow({ label, children }: { label: string; children: ReactNode }) {
@@ -92,19 +92,19 @@ function ProbeDetails({ data }: { data: ProbeDiagnostics }) {
   return (
     <Dialog>
       <DialogTrigger asChild>
-        <Button><Server />查看探针详情</Button>
+        <Button><Server />View probe details</Button>
       </DialogTrigger>
       <DialogContent className="max-h-[85dvh] overflow-y-auto sm:max-w-xl">
         <DialogHeader>
-          <DialogTitle>探针详情</DialogTitle>
+          <DialogTitle>Probe details</DialogTitle>
           <DialogDescription className="break-all">{probe.name} · #{probe.id}</DialogDescription>
         </DialogHeader>
         <section>
           <div className="rounded-xl bg-muted/60 p-4">
-            <h3 className="text-sm text-muted-foreground">当前绑定任务</h3>
+            <h3 className="text-sm text-muted-foreground">Assigned tasks</h3>
             <p className="mt-1 text-3xl font-semibold tabular-nums">{boundCount}</p>
             {types.length > 0 && (
-              <ul aria-label="各类型绑定任务数" className="mt-3 flex flex-wrap gap-2">
+              <ul aria-label="Assigned tasks by type" className="mt-3 flex flex-wrap gap-2">
                 {types.map(([type, count]) => (
                   <li key={type} className="rounded-md border bg-card px-2 py-1 text-xs">
                     {taskTypeName(type)} <strong className="ml-1 tabular-nums">{count}</strong>
@@ -114,26 +114,26 @@ function ProbeDetails({ data }: { data: ProbeDiagnostics }) {
             )}
           </div>
           <dl className="mt-3 divide-y text-sm">
-            <InfoRow label="单探针最大绑定任务数">无独立上限</InfoRow>
-            <InfoRow label="同类型最大绑定任务数">无独立上限</InfoRow>
-            <InfoRow label="实例授权任务总数上限">{capacity?.instanceMaxTasks ?? "未提供"}</InfoRow>
+            <InfoRow label="Task limit per probe">No separate limit</InfoRow>
+            <InfoRow label="Task limit per type">No separate limit</InfoRow>
+            <InfoRow label="Licensed tasks per instance">{capacity?.instanceMaxTasks ?? "Not available"}</InfoRow>
           </dl>
         </section>
         <section className="border-t pt-4">
-          <h3 className="text-sm font-semibold">执行并发（探针心跳上报）</h3>
+          <h3 className="text-sm font-semibold">Concurrency reported by the probe</h3>
           <dl className="mt-1 divide-y text-sm">
-            <InfoRow label="全部任务最大并发数">{formatConcurrency(capacity?.maxConcurrentTasks)}</InfoRow>
-            <InfoRow label="同类型任务最大并发数">{formatConcurrency(capacity?.maxConcurrentPerType)}</InfoRow>
+            <InfoRow label="Maximum concurrent tasks">{formatConcurrency(capacity?.maxConcurrentTasks)}</InfoRow>
+            <InfoRow label="Maximum per task type">{formatConcurrency(capacity?.maxConcurrentPerType)}</InfoRow>
           </dl>
         </section>
         {(probe.desc || probe.region || probe.networkType || probe.mac) && (
           <section className="border-t pt-4">
-            <h3 className="text-sm font-semibold">注册信息</h3>
+            <h3 className="text-sm font-semibold">Registration</h3>
             <dl className="mt-1 divide-y text-sm">
-              {probe.desc && <InfoRow label="探针描述">{probe.desc}</InfoRow>}
-              {probe.region && <InfoRow label="区域">{probe.region}</InfoRow>}
-              {probe.networkType && <InfoRow label="网络类型">{probe.networkType}</InfoRow>}
-              {probe.mac && <InfoRow label="MAC 地址">{probe.mac}</InfoRow>}
+              {probe.desc && <InfoRow label="Probe description">{probe.desc}</InfoRow>}
+              {probe.region && <InfoRow label="Region">{probe.region}</InfoRow>}
+              {probe.networkType && <InfoRow label="Network type">{probe.networkType}</InfoRow>}
+              {probe.mac && <InfoRow label="MAC address">{probe.mac}</InfoRow>}
             </dl>
           </section>
         )}
@@ -151,45 +151,45 @@ function DiagnosticsReport({ data }: { data: ProbeDiagnostics }) {
       <div className="grid items-start gap-4 lg:grid-cols-2">
         <Card className="min-w-0 self-stretch p-5">
           <div className="flex items-center justify-between gap-3">
-            <h3 className="flex items-center gap-2 font-semibold"><Radio className="size-4" />探针连接</h3>
+            <h3 className="flex items-center gap-2 font-semibold"><Radio className="size-4" />Probe connection</h3>
             <Badge variant={online ? "secondary" : "destructive"} className={online ? "bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300" : undefined}>
-              {online ? "在线" : "离线"}
+              {online ? "Online" : "Offline"}
             </Badge>
           </div>
           <dl className="mt-3 divide-y text-sm">
-            <InfoRow label="最近心跳">{status.latestSeenAt ? formatTime(status.latestSeenAt) : "暂无心跳"}</InfoRow>
-            <InfoRow label="离线阈值">{status.offlineThresholdSecond} 秒</InfoRow>
-            <InfoRow label="探针 IP">{probe.customIp || probe.ip || "—"}</InfoRow>
-            <InfoRow label="探针版本">{probe.version || "—"}</InfoRow>
-            <InfoRow label="服务端 NATS">{nats.connected ? "已连接" : "未连接"}</InfoRow>
+            <InfoRow label="Last heartbeat">{status.latestSeenAt ? formatTime(status.latestSeenAt) : "No heartbeat yet"}</InfoRow>
+            <InfoRow label="Offline threshold">{status.offlineThresholdSecond} s</InfoRow>
+            <InfoRow label="Probe IP">{probe.customIp || probe.ip || "—"}</InfoRow>
+            <InfoRow label="Probe version">{probe.version || "—"}</InfoRow>
+            <InfoRow label="Controller NATS">{nats.connected ? "Connected" : "Disconnected"}</InfoRow>
           </dl>
         </Card>
         <Card className="min-w-0 self-stretch p-5">
-          <h3 className="flex items-center gap-2 font-semibold"><RefreshCw className="size-4" />任务同步</h3>
+          <h3 className="flex items-center gap-2 font-semibold"><RefreshCw className="size-4" />Task sync</h3>
           <dl className="mt-3 grid grid-cols-2 gap-2 rounded-lg bg-muted/50 p-4">
             <div>
-              <dt className="text-xs text-muted-foreground">绑定任务</dt>
+              <dt className="text-xs text-muted-foreground">Assigned tasks</dt>
               <dd className="mt-1 text-2xl font-semibold tabular-nums">{taskCapacity?.boundTaskCount ?? taskSync.tasks.length}</dd>
             </div>
             <div className="border-l pl-4">
-              <dt className="text-xs text-muted-foreground">预期下发定时任务</dt>
+              <dt className="text-xs text-muted-foreground">Expected scheduled tasks</dt>
               <dd className="mt-1 text-2xl font-semibold tabular-nums">{taskSync.scheduledTaskCount}</dd>
             </div>
           </dl>
           <dl className="mt-2 divide-y text-sm">
-            <InfoRow label="预期配置版本"><code>{taskSync.expectedConfigVersion || "—"}</code></InfoRow>
-            <InfoRow label="最近同步回执">
+            <InfoRow label="Expected configuration version"><code>{taskSync.expectedConfigVersion || "—"}</code></InfoRow>
+            <InfoRow label="Last sync acknowledgment">
               {lastAck ? (
                 <span className={lastAck.success ? "" : "text-destructive"}>
-                  {lastAck.success ? "已应用" : "应用失败"} · {lastAck.taskCount} 个任务
+                  {lastAck.success ? "Applied" : "Apply failed"} · Tasks: {lastAck.taskCount}
                 </span>
-              ) : "暂无回执"}
+              ) : "No acknowledgment yet"}
             </InfoRow>
             {lastAck && (
               <>
-                <InfoRow label="回执版本"><code>{lastAck.configVersion || "—"}</code></InfoRow>
-                <InfoRow label="回执时间">{formatTime(lastAck.appliedAt)}</InfoRow>
-                {lastAck.error && <InfoRow label="错误信息">{lastAck.error}</InfoRow>}
+                <InfoRow label="Acknowledged version"><code>{lastAck.configVersion || "—"}</code></InfoRow>
+                <InfoRow label="Acknowledged at">{formatTime(lastAck.appliedAt)}</InfoRow>
+                {lastAck.error && <InfoRow label="Error">{lastAck.error}</InfoRow>}
               </>
             )}
           </dl>
@@ -197,16 +197,16 @@ function DiagnosticsReport({ data }: { data: ProbeDiagnostics }) {
       </div>
       <Card className="min-w-0">
         <h3 className="flex items-center gap-2 border-b px-5 py-4 font-semibold">
-          <ListChecks className="size-4" />已绑定任务
+          <ListChecks className="size-4" />Assigned tasks
         </h3>
         <Table>
           <TableHeader>
             <TableRow>
-              <TableHead>任务名称</TableHead>
-              <TableHead>类型</TableHead>
-              <TableHead>模式</TableHead>
-              <TableHead>状态</TableHead>
-              <TableHead>更新时间</TableHead>
+              <TableHead>Task name</TableHead>
+              <TableHead>Type</TableHead>
+              <TableHead>Mode</TableHead>
+              <TableHead>Status</TableHead>
+              <TableHead>Updated</TableHead>
             </TableRow>
           </TableHeader>
           <TableBody>
@@ -214,19 +214,19 @@ function DiagnosticsReport({ data }: { data: ProbeDiagnostics }) {
               <TableRow key={task.taskId}>
                 <TableCell className="max-w-xs truncate font-medium" title={task.name}>{task.name}</TableCell>
                 <TableCell><Badge variant="outline">{taskTypeName(task.taskType)}</Badge></TableCell>
-                <TableCell>{task.mode === "Scheduled" ? "定时" : task.mode === "OneTime" ? "一次性" : task.mode}</TableCell>
-                <TableCell>{task.enabled ? "已启用" : "已停用"}</TableCell>
+                <TableCell>{task.mode === "Scheduled" ? "Scheduled" : task.mode === "OneTime" ? "One-time" : task.mode}</TableCell>
+                <TableCell>{task.enabled ? "Enabled" : "Disabled"}</TableCell>
                 <TableCell className="whitespace-nowrap tabular-nums text-muted-foreground">{formatTime(task.updatedAt)}</TableCell>
               </TableRow>
             ))}
             {taskSync.tasks.length === 0 && (
-              <TableRow><TableCell colSpan={5} className="h-24 text-center text-muted-foreground">暂无绑定任务</TableCell></TableRow>
+              <TableRow><TableCell colSpan={5} className="h-24 text-center text-muted-foreground">No tasks assigned</TableCell></TableRow>
             )}
           </TableBody>
         </Table>
       </Card>
       <details className="rounded-xl border bg-card px-5 py-4 text-sm">
-        <summary className="cursor-pointer font-semibold">心跳元数据</summary>
+        <summary className="cursor-pointer font-semibold">Heartbeat metadata</summary>
         <pre className="mt-4 max-h-72 overflow-auto rounded-md bg-muted p-3 text-xs">{JSON.stringify(status.heartbeatMeta, null, 2)}</pre>
       </details>
     </>
@@ -246,17 +246,17 @@ export function ProbeDiagnosticsPage() {
   });
   const notify = useMutation({
     mutationFn: () => apiPost("/prober/" + probeId + "/notify", { type: "notifySyncTasks" }),
-    onSuccess: () => toast.success("同步通知已发送"),
-    onError: (error: Error) => toast.error(error.message || "通知失败"),
+    onSuccess: () => toast.success("Sync notification sent"),
+    onError: (error: Error) => toast.error(error.message || "Could not send sync notification"),
   });
   const data = query.data;
   return (
     <div className="page-shell min-w-0 overflow-y-auto">
       <header className="page-header">
         <div className="flex min-w-0 items-center gap-3">
-          <Button variant="outline" size="icon" aria-label="返回探针管理" onClick={() => navigate({ to: "/prober" })}><ArrowLeft /></Button>
+          <Button variant="outline" size="icon" aria-label="Back to probes" onClick={() => navigate({ to: "/prober" })}><ArrowLeft /></Button>
           <div className="min-w-0">
-            <h2 className="page-title">探针诊断</h2>
+            <h2 className="page-title">Probe diagnostics</h2>
             {data && <p className="mt-1 break-all text-sm text-muted-foreground">{data.probe.name} · #{data.probe.id}</p>}
           </div>
         </div>
@@ -264,24 +264,24 @@ export function ProbeDiagnosticsPage() {
           <div className="page-toolbar">
             {data && <ProbeDetails data={data} />}
             <Button variant="outline" onClick={() => notify.mutate()} disabled={!data || notify.isPending}>
-              <Send />通知同步
+              <Send />Request sync
             </Button>
-            <Button variant="outline" size="icon" aria-label="刷新诊断" onClick={() => query.refetch()} disabled={query.isFetching}>
+            <Button variant="outline" size="icon" aria-label="Refresh diagnostics" onClick={() => query.refetch()} disabled={query.isFetching}>
               <RefreshCw className={query.isFetching ? "animate-spin" : ""} />
             </Button>
           </div>
         )}
       </header>
-      {!validProbe && <Card className="p-8 text-center text-muted-foreground">请从探针管理页选择要诊断的探针</Card>}
+      {!validProbe && <Card className="p-8 text-center text-muted-foreground">Select a probe on the Probes page to view diagnostics.</Card>}
       {validProbe && query.isLoading && (
         <div role="status" className="flex h-40 items-center justify-center gap-2 text-sm text-muted-foreground">
-          <Loader2 className="size-4 animate-spin" />正在读取诊断信息
+          <Loader2 className="size-4 animate-spin" />Loading diagnostics...
         </div>
       )}
       {query.isError && (
         <Card role="alert" className="flex flex-wrap items-center gap-3 p-4 text-sm">
-          <Activity className="size-4 text-destructive" />诊断信息读取失败：{query.error.message}
-          <Button variant="outline" size="sm" onClick={() => query.refetch()}>重试</Button>
+          <Activity className="size-4 text-destructive" />Could not load diagnostics: {query.error.message}
+          <Button variant="outline" size="sm" onClick={() => query.refetch()}>Retry</Button>
         </Card>
       )}
       {data && <DiagnosticsReport data={data} />}

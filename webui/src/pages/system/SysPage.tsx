@@ -203,17 +203,17 @@ type ImportConfigResult = {
 function formatUpgradeStatus(status?: string) {
   switch (status) {
     case "pending_offline":
-      return "离线待升级";
+      return "Pending offline";
     case "dispatched":
-      return "已下发";
+      return "Sent";
     case "dispatch_failed":
-      return "下发失败";
+      return "Delivery failed";
     case "success":
-      return "升级成功";
+      return "Upgraded";
     case "failed":
-      return "升级失败";
+      return "Upgrade failed";
     default:
-      return status || "未知";
+      return status || "Unknown";
   }
 }
 
@@ -517,7 +517,7 @@ export function SysPage() {
     if (!configDraft || savingConfig) return;
     const offlineSeconds = Number(configDraft.probe_offline_seconds);
     if (!Number.isSafeInteger(offlineSeconds) || offlineSeconds <= 0) {
-      toast.error("探针离线判定秒数必须是大于 0 的整数");
+      toast.error("The probe offline threshold must be a positive integer in seconds");
       return;
     }
     setSavingConfig(true);
@@ -531,9 +531,9 @@ export function SysPage() {
       });
       await refetchLicense();
       setConfigDraft(null);
-      toast.success("系统配置更新成功");
+      toast.success("Connection settings saved");
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : "保存配置失败");
+      toast.error(error instanceof Error ? error.message : "Could not save connection settings");
     } finally {
       setSavingConfig(false);
     }
@@ -543,7 +543,7 @@ export function SysPage() {
     if (!e.target.files?.length) return;
     const file = e.target.files[0];
     if (!file.name.endsWith(".tar.gz")) {
-      toast.error("仅支持上传 .tar.gz 文件");
+      toast.error("Only .tar.gz files are supported");
       return;
     }
 
@@ -554,11 +554,11 @@ export function SysPage() {
     try {
       await api("/prober/upload", { method: "POST", body: formData });
       setUploadProgress(100);
-      toast.success("OTA 包上传并解析成功");
+      toast.success("OTA package uploaded and verified");
       setTimeout(() => setUploadProgress(0), 1000);
       refetchProber();
     } catch (err: any) {
-      toast.error(err.message || "网络异常");
+      toast.error(err.message || "Network error");
       setUploadProgress(0);
     }
     e.target.value = "";
@@ -568,18 +568,18 @@ export function SysPage() {
     try {
       const res = await apiPost<any>("/prober/upgrade", {});
       toast.success(
-        `升级批次 #${res?.batchId ?? "-"} 已创建：下发 ${res?.successCount ?? 0} 台，未下发 ${res?.failCount ?? 0} 台`,
+        `Upgrade batch #${res?.batchId ?? "-"} created. Sent: ${res?.successCount ?? 0}. Not sent: ${res?.failCount ?? 0}.`,
       );
       const batchId = Number(res?.batchId || 0) || null;
       if (!batchId) {
-        toast.error("下发成功，但未返回有效批次 ID");
+        toast.error("Upgrade sent, but no valid batch ID was returned");
         return;
       }
       setSelectedBatchId(batchId);
       setIsOtaOpen(false);
       setIsUpgradeStatusOpen(true);
     } catch (e: any) {
-      toast.error(`升级下发失败：${e.response?.data?.message || e.message}`);
+      toast.error(`Could not send upgrade: ${e.response?.data?.message || e.message}`);
     }
   };
 
@@ -587,16 +587,16 @@ export function SysPage() {
     try {
       const batchId = upgradeStatus?.batch?.id || selectedBatchId;
       if (!batchId) {
-        toast.error("暂无可重试的升级批次");
+        toast.error("No upgrade batch to retry");
         return;
       }
       const res = await apiPost<any>("/prober/upgrade/retry", { batchId });
       toast.success(
-        `批次 #${batchId} 重试完成，重新下发 ${res?.retried ?? 0} 台`,
+        `Retried batch #${batchId}. Commands resent: ${res?.retried ?? 0}.`,
       );
       refetchUpgradeStatus();
     } catch (e: any) {
-      toast.error(`重试失败：${e.response?.data?.message || e.message}`);
+      toast.error(`Retry failed: ${e.response?.data?.message || e.message}`);
     }
   };
 
@@ -610,13 +610,13 @@ export function SysPage() {
       const latest = await apiGet<UpgradeStatusData>("/prober/upgrade/status");
       const batchId = Number(latest?.batch?.id || 0) || null;
       if (!batchId) {
-        toast.error("暂无升级批次记录");
+        toast.error("No upgrade batches found");
         return;
       }
       setSelectedBatchId(batchId);
       setIsUpgradeStatusOpen(true);
     } catch {
-      toast.error("暂无升级批次记录");
+      toast.error("No upgrade batches found");
     }
   };
 
@@ -734,23 +734,23 @@ export function SysPage() {
       <SystemHardware />
 
       <section className="space-y-4">
-        <h3 className="text-lg font-semibold tracking-tight">探针 OTA</h3>
+        <h3 className="text-lg font-semibold tracking-tight">Probe OTA</h3>
         <Card className="border-primary/20 shadow-sm bg-primary/5">
           <CardHeader className="pb-4">
             <div className="flex items-center justify-between gap-4">
               <div className="flex items-center gap-3">
                 <Server className="h-6 w-6 text-primary" />
                 <div>
-                  <CardTitle className="text-lg">探针 OTA 升级</CardTitle>
+                  <CardTitle className="text-lg">Probe updates</CardTitle>
                   <CardDescription>
-                    上传多架构探针并联动在线探针自动升级
+                    Upload a multi-platform package and update online probes.
                   </CardDescription>
                 </div>
               </div>
               <Badge variant={latestProber ? "default" : "secondary"}>
                 {latestProber
-                  ? `最新探针 v${latestProber.version}`
-                  : "尚未上传 OTA 包"}
+                  ? `Latest probe v${latestProber.version}`
+                  : "No OTA package uploaded"}
               </Badge>
             </div>
           </CardHeader>
@@ -759,19 +759,19 @@ export function SysPage() {
               {latestProber ? (
                 <>
                   <p>
-                    当前已上传版本:{" "}
+                    Uploaded version:{" "}
                     <span className="font-semibold">
                       v{latestProber.version}
                     </span>
                   </p>
-                  <p>构建时间: {formatDateTime(latestProber.buildTime)}</p>
+                  <p>Built: {formatDateTime(latestProber.buildTime)}</p>
                   <p className="text-muted-foreground">
-                    上传时间: {formatDateTime(latestProber.lastUpdateAt)}
+                    Uploaded: {formatDateTime(latestProber.lastUpdateAt)}
                   </p>
                 </>
               ) : (
                 <p className="text-muted-foreground">
-                  请先上传探针 OTA 包，上传后可一键联动在线探针自动升级。
+                  Upload a signed OTA package to update online probes.
                 </p>
               )}
             </div>
@@ -781,14 +781,14 @@ export function SysPage() {
                 onClick={handleOpenUpgradeStatus}
                 className="w-full sm:w-auto"
               >
-                查看升级情况
+                View upgrade status
               </Button>
               <Button
                 variant="outline"
                 onClick={() => setIsOtaOpen(true)}
                 className="w-full sm:w-auto"
               >
-                {latestProber ? "查看与下发" : "上传 OTA 包"}
+                {latestProber ? "Review and deploy" : "Upload OTA package"}
               </Button>
             </div>
           </CardContent>
@@ -969,7 +969,7 @@ export function SysPage() {
                   <Server className="h-4 w-4 mr-2" /> 授权配额
                 </h4>
                 <div className="grid grid-cols-2 gap-y-2 text-sm">
-                  <span className="text-muted-foreground">最大探针数：</span>
+                  <span className="text-muted-foreground">Probe limit: </span>
                   <span className="font-medium text-right">
                     {currentLicense?.limits?.maxProbes || 0}
                   </span>
@@ -985,7 +985,7 @@ export function SysPage() {
                   </span>
 
                   <span className="text-muted-foreground">
-                    单任务绑定探针上限：
+                    Probe limit per task:
                   </span>
                   <span className="font-medium text-right">
                     {currentLicense?.limits?.maxBoundProbesPerTask || 0}
@@ -996,7 +996,7 @@ export function SysPage() {
               <div className="flex-1 rounded-lg border bg-muted/30 p-4 space-y-2">
                 <h4 className="text-sm font-semibold mb-3">当前资源使用</h4>
                 <div className="grid grid-cols-2 gap-y-2 text-sm">
-                  <span className="text-muted-foreground">当前探针数：</span>
+                  <span className="text-muted-foreground">Current probes: </span>
                   <span className="font-medium text-right">
                     {currentLicense?.usage?.currentProbes || 0}
                   </span>
@@ -1007,7 +1007,7 @@ export function SysPage() {
                   </span>
 
                   <span className="text-muted-foreground">
-                    当前单任务最大绑定探针数：
+                    Most probes assigned to a task:
                   </span>
                   <span className="font-medium text-right">
                     {currentLicense?.usage?.currentMaxBoundProbesPerTask || 0}
@@ -1029,10 +1029,10 @@ export function SysPage() {
                   <h4 className="text-sm font-semibold">已失效资源</h4>
                   {!!currentLicense?.invalidProbes?.length && (
                     <div className="space-y-1 text-sm">
-                      <p className="font-medium">失效探针</p>
+                      <p className="font-medium">Inactive probes</p>
                       {currentLicense.invalidProbes.map((item) => (
                         <p key={`probe-${item.id}`} className="text-muted-foreground">
-                          {item.name || `探针#${item.id}`} (ID: {item.id})，{item.reason}
+                          {item.name || `Probe #${item.id}`} (ID: {item.id}) · {item.reason}
                         </p>
                       ))}
                     </div>
@@ -1056,7 +1056,7 @@ export function SysPage() {
                           className="text-muted-foreground"
                         >
                           {item.taskName || `任务#${item.taskId}`} {" -> "}
-                          {item.probeName || `探针#${item.probeId}`}，{item.reason}
+                          {item.probeName || `Probe #${item.probeId}`} · {item.reason}
                         </p>
                       ))}
                     </div>
@@ -1069,14 +1069,14 @@ export function SysPage() {
       </section>
 
       <section className="space-y-4">
-        <h3 className="text-lg font-semibold tracking-tight">系统配置</h3>
+        <h3 className="text-lg font-semibold tracking-tight">Connection settings</h3>
         <Card className="border-primary/20 shadow-sm">
           <CardHeader className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
             <div>
               <CardTitle className="text-base flex items-center">
-                <Settings className="h-5 w-5 mr-2 text-primary" /> 服务通信配置
+                <Settings className="h-5 w-5 mr-2 text-primary" /> Controller connections
               </CardTitle>
-              <CardDescription>维护服务端 API 地址与 NATS 地址</CardDescription>
+              <CardDescription>Manage the API and NATS endpoints used by probes.</CardDescription>
             </div>
             <Button
               disabled={!licenseInfo}
@@ -1084,24 +1084,24 @@ export function SysPage() {
               variant="outline"
               className="w-full sm:w-auto"
             >
-              编辑系统配置
+              Edit connections
             </Button>
           </CardHeader>
           <CardContent className="space-y-2 pt-0 text-sm">
             <p>
-              服务地址:{" "}
+              API endpoint:{" "}
               <code className="ml-1 text-xs bg-muted px-2 py-1 rounded">
-                {licenseInfo?.server_base_url || "未配置"}
+                {licenseInfo?.server_base_url || "Not configured"}
               </code>
             </p>
             <p>
-              NATS 地址:{" "}
+              NATS endpoint:{" "}
               <code className="ml-1 text-xs bg-muted px-2 py-1 rounded">
-                {licenseInfo?.nats_url || "未配置"}
+                {licenseInfo?.nats_url || "Not configured"}
               </code>
             </p>
             <p>
-              探针离线判定:{" "}
+              Probe offline threshold:{" "}
               <code className="ml-1 text-xs bg-muted px-2 py-1 rounded">
                 {licenseInfo?.probe_offline_seconds ?? 180}s
               </code>
@@ -1161,14 +1161,14 @@ export function SysPage() {
       <Dialog open={!!configDraft} onOpenChange={open => { if (!open && !savingConfig) setConfigDraft(null); }}>
         <DialogContent>
           <DialogHeader>
-            <DialogTitle>系统配置</DialogTitle>
+            <DialogTitle>Connection settings</DialogTitle>
             <DialogDescription>
-              更新服务端 API、NATS 地址与探针离线判定阈值。
+              Update the controller API, NATS endpoint, and probe offline threshold.
             </DialogDescription>
           </DialogHeader>
           <div className="space-y-4 py-4">
             <div className="space-y-2">
-              <Label>服务端 API 地址</Label>
+              <Label>Controller API endpoint</Label>
               <Input
                 disabled={savingConfig}
                 value={configDraft?.server_base_url ?? ""}
@@ -1177,16 +1177,16 @@ export function SysPage() {
               />
             </div>
             <div className="space-y-2">
-              <Label>NATS 地址</Label>
+              <Label>NATS endpoint</Label>
               <Input
                 disabled={savingConfig}
                 value={configDraft?.nats_url ?? ""}
                 onChange={(e) => configDraft && setConfigDraft({ ...configDraft, nats_url: e.target.value })}
-                placeholder="nats://localhost:4222"
+                placeholder="tls://mq.example.com:4222"
               />
             </div>
             <div className="space-y-2">
-              <Label>探针离线判定秒数</Label>
+              <Label>Probe offline threshold (seconds)</Label>
               <Input
                 type="number"
                 min={1}
@@ -1200,9 +1200,9 @@ export function SysPage() {
           </div>
           <DialogFooter>
             <Button variant="outline" disabled={savingConfig} onClick={() => setConfigDraft(null)}>
-              取消
+              Cancel
             </Button>
-            <Button disabled={savingConfig} onClick={handleSaveConfigs}>{savingConfig ? "正在保存…" : "保存配置"}</Button>
+            <Button disabled={savingConfig} onClick={handleSaveConfigs}>{savingConfig ? "Saving..." : "Save settings"}</Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>
@@ -1294,9 +1294,9 @@ export function SysPage() {
       <Dialog open={isOtaOpen} onOpenChange={setIsOtaOpen}>
         <DialogContent className="flex max-h-[90vh] w-[92vw] max-w-3xl flex-col overflow-hidden p-0">
           <DialogHeader className="shrink-0 border-b px-6 pt-6 pb-4">
-            <DialogTitle>探针 OTA 管理</DialogTitle>
+            <DialogTitle>Manage probe updates</DialogTitle>
             <DialogDescription>
-              上传多架构探针包并向在线探针下发自动升级指令。
+              Upload a multi-platform package and send upgrade commands to online probes.
             </DialogDescription>
           </DialogHeader>
 
@@ -1304,7 +1304,7 @@ export function SysPage() {
             <div className="grid gap-6">
               <div className="flex w-full items-center gap-4">
                 <Label htmlFor="proberUpload" className="w-[120px]">
-                  OTA 压缩包
+                  OTA archive
                 </Label>
                 <Input
                   id="proberUpload"
@@ -1327,17 +1327,17 @@ export function SysPage() {
               {latestProber && (
                 <div className="border rounded-md p-4 bg-muted/40 space-y-4">
                   <div>
-                    <h4 className="font-semibold text-sm">当前托管版本</h4>
+                    <h4 className="font-semibold text-sm">Current package</h4>
                     <p className="text-2xl font-bold mt-1 tracking-tight">
                       v{latestProber.version}
                     </p>
                     <p className="text-xs text-muted-foreground mt-1">
-                      构建时间: {formatDateTime(latestProber.buildTime)}
+                      Built: {formatDateTime(latestProber.buildTime)}
                     </p>
                   </div>
 
                   <div>
-                    <h4 className="font-semibold text-sm mb-2">可用架构</h4>
+                    <h4 className="font-semibold text-sm mb-2">Available platforms</h4>
                     <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
                       {Object.entries(latestProber.platforms || {}).map(
                         ([platform, md5]) => (
@@ -1364,18 +1364,18 @@ export function SysPage() {
 
           <DialogFooter className="mt-0 shrink-0 !flex-row items-center justify-between gap-3 border-t px-6 py-4">
             <div className="min-w-0 flex-1 text-xs text-muted-foreground">
-              下发后，在线探针会按自身平台自动下载并升级。
+              Online probes will download and install the matching package.
             </div>
             <div className="flex flex-none items-center gap-2 whitespace-nowrap">
               <Button variant="outline" onClick={() => setIsOtaOpen(false)}>
-                取消
+                Cancel
               </Button>
               <Button
                 onClick={handleBroadcastUpgrade}
                 disabled={!latestProber}
                 className="min-w-[140px]"
               >
-                <CheckCircle2 className="mr-2 h-4 w-4" /> 下发升级
+                <CheckCircle2 className="mr-2 h-4 w-4" /> Deploy update
               </Button>
             </div>
           </DialogFooter>
@@ -1385,13 +1385,13 @@ export function SysPage() {
       <Dialog open={isUpgradeStatusOpen} onOpenChange={setIsUpgradeStatusOpen}>
         <DialogContent className="flex max-h-[90vh] w-[98vw] max-w-[98vw] xl:max-w-[1400px] flex-col overflow-hidden">
           <DialogHeader>
-            <DialogTitle>升级情况</DialogTitle>
+            <DialogTitle>Upgrade status</DialogTitle>
             <DialogDescription>
               {upgradeStatus?.batch
-                ? `批次 #${upgradeStatus.batch.id}（v${upgradeStatus.batch.version}）`
+                ? `Batch #${upgradeStatus.batch.id} (v${upgradeStatus.batch.version})`
                 : selectedBatchId
-                  ? `批次 #${selectedBatchId}`
-                  : "暂无批次"}
+                  ? `Batch #${selectedBatchId}`
+                  : "No batches"}
             </DialogDescription>
           </DialogHeader>
 
@@ -1400,11 +1400,11 @@ export function SysPage() {
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div>
                   <h4 className="font-semibold text-sm">
-                    升级批次 #{upgradeStatus.batch.id}
+                    Upgrade batch #{upgradeStatus.batch.id}
                   </h4>
                   <p className="text-xs text-muted-foreground mt-1">
-                    版本 v{upgradeStatus.batch.version}，构建时间{" "}
-                    {formatDateTime(upgradeStatus.batch.buildTime)}，触发时间{" "}
+                    Version v{upgradeStatus.batch.version} · Built:{" "}
+                    {formatDateTime(upgradeStatus.batch.buildTime)} · Started:{" "}
                     {formatDateTime(upgradeStatus.batch.triggeredAt)}
                   </p>
                 </div>
@@ -1413,28 +1413,28 @@ export function SysPage() {
                   variant="outline"
                   onClick={handleRetryUpgrade}
                 >
-                  重试未成功探针
+                  Retry unsuccessful probes
                 </Button>
               </div>
 
               <div className="grid grid-cols-2 md:grid-cols-6 gap-2 text-xs">
                 <div className="rounded border p-2">
-                  总数: {upgradeStatus.summary?.total ?? 0}
+                  Total: {upgradeStatus.summary?.total ?? 0}
                 </div>
                 <div className="rounded border p-2">
-                  离线待升级: {upgradeStatus.summary?.pendingOffline ?? 0}
+                  Pending offline: {upgradeStatus.summary?.pendingOffline ?? 0}
                 </div>
                 <div className="rounded border p-2">
-                  已下发: {upgradeStatus.summary?.dispatched ?? 0}
+                  Sent: {upgradeStatus.summary?.dispatched ?? 0}
                 </div>
                 <div className="rounded border p-2">
-                  下发失败: {upgradeStatus.summary?.dispatchFailed ?? 0}
+                  Delivery failed: {upgradeStatus.summary?.dispatchFailed ?? 0}
                 </div>
                 <div className="rounded border p-2">
-                  升级成功: {upgradeStatus.summary?.success ?? 0}
+                  Upgraded: {upgradeStatus.summary?.success ?? 0}
                 </div>
                 <div className="rounded border p-2">
-                  升级失败: {upgradeStatus.summary?.failed ?? 0}
+                  Upgrade failed: {upgradeStatus.summary?.failed ?? 0}
                 </div>
               </div>
 
@@ -1442,13 +1442,13 @@ export function SysPage() {
                 <Table>
                   <UITableHeader>
                     <TableRow>
-                      <TableHead>探针</TableHead>
-                      <TableHead>状态</TableHead>
-                      <TableHead>版本</TableHead>
-                      <TableHead>最近下发</TableHead>
-                      <TableHead>最近回执</TableHead>
-                      <TableHead>重试次数</TableHead>
-                      <TableHead>错误信息</TableHead>
+                      <TableHead>Probe</TableHead>
+                      <TableHead>Status</TableHead>
+                      <TableHead>Version</TableHead>
+                      <TableHead>Last sent</TableHead>
+                      <TableHead>Last response</TableHead>
+                      <TableHead>Retries</TableHead>
+                      <TableHead>Error</TableHead>
                     </TableRow>
                   </UITableHeader>
                   <TableBody>
@@ -1484,15 +1484,15 @@ export function SysPage() {
             </div>
           ) : (
             <div className="text-sm text-muted-foreground py-8">
-              暂无升级状态数据，请稍后重试。
+              Upgrade status unavailable. Try again later.
             </div>
           )}
 
           <DialogFooter>
             <Button variant="outline" onClick={() => refetchUpgradeStatus()}>
-              刷新
+              Refresh
             </Button>
-            <Button onClick={() => setIsUpgradeStatusOpen(false)}>关闭</Button>
+            <Button onClick={() => setIsUpgradeStatusOpen(false)}>Close</Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>

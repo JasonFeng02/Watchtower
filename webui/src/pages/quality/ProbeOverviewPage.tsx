@@ -92,7 +92,7 @@ function getTypeBadge(type: string) {
 }
 
 export function ProbeOverviewPage() {
-  const { t } = useTranslation();
+  const { t } = useTranslation(undefined, { lng: "en-US" });
   const navigate = useNavigate();
   const search = useSearch({ strict: false }) as any;
   const { isAdmin, isTenant, routePrefix } = useWorkspace();
@@ -236,7 +236,7 @@ export function ProbeOverviewPage() {
         <h2 className="page-title shrink-0 leading-9">{t("probeOverview.title")}</h2>
 
         <div className="page-toolbar min-w-0 flex-1 justify-end gap-3">
-          {isAdmin && <TenantFilter value={tenantId} onChange={setTenantId} />}
+          {isAdmin && <TenantFilter language="en-US" value={tenantId} onChange={setTenantId} />}
           <Select
             value={selectedProbeId}
             onValueChange={(value) =>
@@ -342,6 +342,7 @@ export function ProbeOverviewPage() {
             <div className="grid auto-rows-max grid-cols-1 gap-4 pb-6 md:grid-cols-2 xl:grid-cols-3">
               {filteredTasks.map((task: any) => (
                 <TaskSparklineCard
+                  language="en-US"
                   key={task.id}
                   id={String(task.id)}
                   register={register}

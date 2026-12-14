@@ -54,7 +54,9 @@ TLS_RELEASE=0
 TLS_MATERIAL=""
 TLS_DEST=""
 TLS_INSTALLED=0
+TLS_VALIDITY_DAYS=3650
 NATS_TRANSPORT=nats
+NATS_SANS=()
 HTTP_BIND_IP="${HTTP_BIND_IP:-0.0.0.0}"
 NATS_BIND_IP="${NATS_BIND_IP:-0.0.0.0}"
 # Compose must read the staged/restored deployment credentials, never inherit
@@ -72,6 +74,7 @@ WatchTower installer
 
 Usage:
   install.sh [install|upgrade] [options]
+  install.sh nats-cert --nats-san HOST [--nats-san HOST ...] [--dir PATH]
 
 Options:
   --dir PATH                    Installation directory (default: /data/watchtower)
@@ -87,6 +90,8 @@ Options:
   --insecure-http               Allow plaintext Web and NATS on a new installation
   --http-bind-ip IP             Frontend bind address (default: 0.0.0.0)
   --nats-bind-ip IP             NATS bind address (default: 0.0.0.0)
+  --nats-san HOST               Extra NATS certificate DNS name or IP (repeatable;
+                                install or offline nats-cert only, no scheme/port)
   --raw-base-url URL            Fetch release assets from this URL
   --github-token-file PATH      Read a GitHub read-only token from a private file
   WATCHTOWER_REFRESH_COMPOSE=1  Refresh Compose during upgrade (default: preserve it)
@@ -279,7 +284,7 @@ ensure_fetch_tools() {
 parse_args() {
   while [[ $# -gt 0 ]]; do
     case "$1" in
-      install|upgrade) MODE="$1" ;;
+      install|upgrade|nats-cert) MODE="$1" ;;
       --dir) shift; APP_DIR="${1:?--dir 需要参数}" ;;
       --version) shift; VERSION="${1:?--version 需要参数}" ;;
       --admin-password) shift; ADMIN_PASSWORD="${1:?--admin-password 需要参数}" ;;
@@ -293,6 +298,7 @@ parse_args() {
       --tls-key) shift; TLS_KEY="${1:?--tls-key 需要参数}" ;;
       --http-bind-ip) shift; HTTP_BIND_IP="${1:?--http-bind-ip 需要参数}" ;;
       --nats-bind-ip) shift; NATS_BIND_IP="${1:?--nats-bind-ip 需要参数}" ;;
+      --nats-san) shift; add_nats_san "${1:?--nats-san 需要参数}" ;;
       --raw-base-url) shift; RAW_BASE_URL_OVERRIDE="${1:?--raw-base-url 需要参数}" ;;
       --github-token-file) shift; GITHUB_TOKEN_FILE="${1:?--github-token-file 需要参数}" ;;
       --non-interactive) NON_INTERACTIVE=1 ;;
@@ -510,20 +516,90 @@ prepare_files() {
 }
 
 
+add_nats_san() {
+  local host="$1" label='[a-zA-Z0-9]([a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?'
+  # OpenSSL checks IP syntax when encoding the extension. Never accept raw
+  # extension syntax, URLs or ports from the command line.
+  if [[ "$host" =~ ^[0-9.]+$ || "$host" =~ ^[a-fA-F0-9:]*:[a-fA-F0-9:]*:[a-fA-F0-9:]*$ ]]; then
+    NATS_SANS+=("IP:$host")
+  elif [[ ${#host} -le 253 && "$host" =~ ^$label(\.$label)*$ ]]; then
+    NATS_SANS+=("DNS:$host")
+  else
+    die "--nats-san 只接受单个域名或 IP，不带协议或端口。"
+  fi
+}
+
+set_tls_dest() {
+  TLS_DEST="$APP_DIR/tls"
+  if [[ -d "$TLS_DEST" && ! -f "$TLS_DEST/public/ca.crt" ]]; then
+    TLS_DEST="$APP_DIR/tls/watchtower"
+  fi
+}
+
+sign_tls_leaf() {
+  local issuer="$1" ca="$2" key="$3" san="$4" output="$5"
+  printf '%s\n' 'basicConstraints=critical,CA:FALSE' 'keyUsage=critical,digitalSignature' 'extendedKeyUsage=serverAuth' "subjectAltName=$san" > "$issuer/server.ext"
+  openssl x509 -req -in "$issuer/server.csr" -CA "$ca" -CAkey "$key" -passin pass: \
+    -CAserial "$issuer/serial" -CAcreateserial -extfile "$issuer/server.ext" -days "$TLS_VALIDITY_DAYS" -sha256 -out "$output" >/dev/null 2>&1 || \
+    die "签发证书失败，请检查安装 CA 和证书中的域名或 IP。"
+}
+
+nats_cert_covers() {
+  local cert="$1" entry="$2" check=-verify_hostname
+  if [[ "$entry" == IP:* ]]; then check=-verify_ip; fi
+  openssl verify -trusted "$TLS_DEST/public/ca.crt" -purpose sslserver "$check" "${entry#*:}" "$cert" >/dev/null 2>&1
+}
+
+# Extend only the installer-managed broker leaf. No release download, private
+# key rotation or changes to the Web identity or the running containers.
+update_nats_cert() {
+  [[ ${#NATS_SANS[@]} -gt 0 ]] || die "nats-cert 需要 --nats-san 域名或 IP。"
+  set_tls_dest
+  local dir="$TLS_DEST/nats" ca="$TLS_DEST/public/ca.crt" key="$TLS_DEST/issuer/ca.key"
+  local cert="$dir/server.crt" san entry changed=0
+  if [[ ! -f "$key" || ! -f "$cert" || -L "$cert" || ! -f "$dir/server.key" ]] ||
+      ! grep -qFx '  cert_file: /etc/nats/watchtower-tls/server.crt' "$dir/tls.conf"; then
+    die "未找到安装器管理的 NATS TLS 证书和安装 CA。"
+  fi
+  nats_cert_covers "$cert" DNS:watchtower-nats || die "现有 NATS 证书未通过安装 CA 校验。"
+  san="$(openssl x509 -in "$cert" -noout -ext subjectAltName | sed '1d;s/IP Address:/IP:/g' | tr -d '[:space:]')"
+  local item='(DNS:[a-zA-Z0-9.-]+|IP:[0-9a-fA-F:.]+)'
+  [[ "$san" =~ ^$item(,$item)*$ ]] || die "无法安全保留已有 NATS 证书中的地址。"
+  for entry in "${NATS_SANS[@]}"; do
+    if ! nats_cert_covers "$cert" "$entry"; then
+      san+=",$entry"
+      changed=1
+    fi
+  done
+  if [[ "$changed" == 0 ]]; then info "现有 NATS 证书已覆盖指定地址。"; return; fi
+
+  STAGING_DIR="$(mktemp -d "$dir/.cert.XXXXXXXX")"
+  trap cleanup_upgrade_files EXIT
+  openssl x509 -in "$cert" -pubkey -noout > "$STAGING_DIR/cert.pub"
+  openssl pkey -in "$dir/server.key" -passin pass: -pubout > "$STAGING_DIR/key.pub"
+  cmp -s "$STAGING_DIR/cert.pub" "$STAGING_DIR/key.pub" || die "NATS 证书和私钥不匹配。"
+  openssl x509 -in "$cert" -x509toreq -signkey "$dir/server.key" -passin pass: -out "$STAGING_DIR/server.csr" || die "无法使用现有 NATS 私钥生成证书请求。"
+  sign_tls_leaf "$STAGING_DIR" "$ca" "$key" "$san" "$STAGING_DIR/server.crt"
+  for entry in DNS:watchtower-nats "${NATS_SANS[@]}"; do
+    nats_cert_covers "$STAGING_DIR/server.crt" "$entry" || die "新 NATS 证书校验失败。"
+  done
+  chmod 0644 "$STAGING_DIR/server.crt"
+  mv -f "$STAGING_DIR/server.crt" "$cert"
+  info "已更新 ${cert}，请向 watchtower-nats 发送 HUP 以加载证书。"
+}
+
 # Manage only releases whose verified frontend image expects TLS mounts. Keep
 # the installation CA outside the web and NATS containers.
 prepare_tls() {
-  local authority host san name address component dir
+  local authority host san name address component dir leaf_san
   if ! grep -q '/etc/nginx/watchtower-tls' "$STAGING_DIR/release/docker-compose.yaml"; then
     [[ "$MODE" != install || "$INSECURE_HTTP" == 1 ]] || die "所选旧版本不支持默认 HTTPS，请选择支持 TLS 的版本或显式传入 --insecure-http。"
     return
   fi
   TLS_RELEASE=1
-  TLS_DEST="$APP_DIR/tls"
-  if [[ -d "$TLS_DEST" && ! -f "$TLS_DEST/public/ca.crt" ]]; then
-    TLS_DEST="$APP_DIR/tls/watchtower"
-  fi
+  set_tls_dest
   if [[ -e "$TLS_DEST/public/ca.crt" ]]; then
+    [[ ${#NATS_SANS[@]} == 0 ]] || die "已有安装 CA，请使用 nats-cert --nats-san 补充地址。"
     TLS_MATERIAL="$TLS_DEST"
     for name in public/ca.crt web/server.crt web/server.key nats/server.crt nats/server.key nats/tls.conf; do
       [[ -s "$TLS_MATERIAL/$name" ]] || die "已有 TLS 配置缺少 $name。"
@@ -552,10 +628,9 @@ prepare_tls() {
     for address in $(hostname -I 2>/dev/null || true); do
       if [[ "$address" =~ ^[0-9.]+$ || "$address" =~ ^[0-9a-fA-F:]*:[0-9a-fA-F:]*$ ]]; then san+=",IP:$address"; fi
     done
-    openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -sha256 -days 3650 \
+    openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -sha256 -days "$TLS_VALIDITY_DAYS" \
       -subj '/CN=WatchTower Install CA' -addext 'basicConstraints=critical,CA:TRUE' -addext 'keyUsage=critical,keyCertSign,cRLSign' \
       -keyout "$STAGING_DIR/issuer/ca.key" -out "$TLS_MATERIAL/public/ca.crt" >/dev/null 2>&1 || die "无法生成安装 CA。"
-    printf '%s\n' 'basicConstraints=critical,CA:FALSE' 'keyUsage=critical,digitalSignature' 'extendedKeyUsage=serverAuth' "subjectAltName=$san" > "$STAGING_DIR/issuer/server.ext"
     for component in web nats; do
       dir="$TLS_MATERIAL/$component"
       if [[ "$component" == web && ( -n "$TLS_CERT" || -n "$TLS_KEY" ) ]]; then
@@ -568,9 +643,11 @@ prepare_tls() {
       else
         openssl req -new -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -subj "/CN=$host" \
           -keyout "$dir/server.key" -out "$STAGING_DIR/issuer/server.csr" >/dev/null 2>&1 || die "无法为 $component 生成证书请求。"
-        openssl x509 -req -in "$STAGING_DIR/issuer/server.csr" -CA "$TLS_MATERIAL/public/ca.crt" \
-          -CAkey "$STAGING_DIR/issuer/ca.key" -CAserial "$STAGING_DIR/issuer/serial" -CAcreateserial \
-          -extfile "$STAGING_DIR/issuer/server.ext" -days 825 -sha256 -out "$dir/server.crt" >/dev/null 2>&1 || die "无法为 $component 签发证书。"
+        leaf_san="$san"
+        if [[ "$component" == nats && ${#NATS_SANS[@]} -gt 0 ]]; then
+          for address in "${NATS_SANS[@]}"; do leaf_san+=",$address"; done
+        fi
+        sign_tls_leaf "$STAGING_DIR/issuer" "$TLS_MATERIAL/public/ca.crt" "$STAGING_DIR/issuer/ca.key" "$leaf_san" "$dir/server.crt"
       fi
       chmod 0644 "$dir/server.crt"
       chmod 0600 "$dir/server.key"
@@ -584,7 +661,7 @@ prepare_tls() {
 tls {
   cert_file: /etc/nats/watchtower-tls/server.crt
   key_file: /etc/nats/watchtower-tls/server.key
-  min_version: "1.2"
+  min_version: "1.3"
 }
 EOF
     fi
@@ -638,6 +715,7 @@ write_managed_override() {
     elif [[ "$MODE" == install || -f "$TLS_MATERIAL/web/plain-http.conf" ]]; then
       tls_server_env='      NATS_CA_FILE: ""'
     fi
+    tls_server_env+=$'\n      WATCHTOWER_TLS_CA_FILE: /app/tls/ca.crt'
   fi
   local server_image frontend_image nats_image clickhouse_image
   server_image="$(release_image watchtower-server)"
@@ -654,6 +732,7 @@ services:
       NATS_URL: ${NATS_TRANSPORT}://watchtower-server:\${NATS_AUTH_TOKEN:?Missing NATS_AUTH_TOKEN}@watchtower-nats:4222
 ${tls_server_env}
       NATS_PROBE_AUTH: "1"
+      WATCHTOWER_PROBE_NATS_TRUST: \${WATCHTOWER_PROBE_NATS_TRUST:-auto}
       NATS_REQUIRE_PROBE_SUBJECTS: "1"
     volumes:
 ${monitor_mount}
@@ -1255,10 +1334,15 @@ main() {
   parse_args "$@"
   CONFIG_DIR="$APP_DIR"
   require_root
+  if [[ "$MODE" == nats-cert ]]; then
+    update_nats_cert
+    return
+  fi
   check_architecture
   ensure_fetch_tools
   discover_existing_deployment
   select_mode
+  [[ ${#NATS_SANS[@]} == 0 || ( "$MODE" == install && "$INSECURE_HTTP" == 0 ) ]] || die "--nats-san 仅用于 TLS 新安装；已有部署请使用 nats-cert --nats-san。"
   [[ "$MODE" == install || "$MODE" == upgrade ]] || die "模式必须是 install 或 upgrade。"
   resolve_version
   prepare_values

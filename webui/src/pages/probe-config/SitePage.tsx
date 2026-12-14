@@ -321,29 +321,29 @@ export function SitePage() {
   const createRegionMut = useMutation({
     mutationFn: (payload: any) => apiPost("/regions", payload),
     onSuccess: () => {
-      toast.success("区域创建成功");
+      toast.success("Region created");
       setRegionDialogOpen(false);
       setEditingRegion(null);
       refreshTreeQueries();
     },
-    onError: (err: any) => toast.error(err?.message || "区域创建失败"),
+    onError: (err: any) => toast.error(err?.message || "Could not create region"),
   });
 
   const updateRegionMut = useMutation({
     mutationFn: ({ id, ...payload }: any) => apiPut(`/regions/${id}`, payload),
     onSuccess: () => {
-      toast.success("区域更新成功");
+      toast.success("Region updated");
       setRegionDialogOpen(false);
       setEditingRegion(null);
       refreshTreeQueries();
     },
-    onError: (err: any) => toast.error(err?.message || "区域更新失败"),
+    onError: (err: any) => toast.error(err?.message || "Could not update region"),
   });
 
   const deleteRegionMut = useMutation({
     mutationFn: (id: number) => apiDelete(`/regions/${id}`),
     onSuccess: () => {
-      toast.success("区域已删除");
+      toast.success("Region deleted");
       if (selectedType === "region") {
         setSelectedType("global");
         setSelectedId(null);
@@ -351,35 +351,35 @@ export function SitePage() {
       setDeleteTarget(null);
       refreshTreeQueries();
     },
-    onError: (err: any) => toast.error(err?.message || "区域删除失败"),
+    onError: (err: any) => toast.error(err?.message || "Could not delete region"),
   });
 
   const createSiteMut = useMutation({
     mutationFn: (payload: any) => apiPost("/sites", payload),
     onSuccess: () => {
-      toast.success("站点创建成功");
+      toast.success("Site created");
       setSiteDialogOpen(false);
       setEditingSite(null);
       refreshTreeQueries();
     },
-    onError: (err: any) => toast.error(err?.message || "站点创建失败"),
+    onError: (err: any) => toast.error(err?.message || "Could not create site"),
   });
 
   const updateSiteMut = useMutation({
     mutationFn: ({ id, ...payload }: any) => apiPut(`/sites/${id}`, payload),
     onSuccess: () => {
-      toast.success("站点更新成功");
+      toast.success("Site updated");
       setSiteDialogOpen(false);
       setEditingSite(null);
       refreshTreeQueries();
     },
-    onError: (err: any) => toast.error(err?.message || "站点更新失败"),
+    onError: (err: any) => toast.error(err?.message || "Could not update site"),
   });
 
   const deleteSiteMut = useMutation({
     mutationFn: (id: number) => apiDelete(`/sites/${id}`),
     onSuccess: () => {
-      toast.success("站点已删除");
+      toast.success("Site deleted");
       if (selectedType === "site") {
         setSelectedType("global");
         setSelectedId(null);
@@ -387,13 +387,13 @@ export function SitePage() {
       setDeleteTarget(null);
       refreshTreeQueries();
     },
-    onError: (err: any) => toast.error(err?.message || "站点删除失败"),
+    onError: (err: any) => toast.error(err?.message || "Could not delete site"),
   });
 
   const openCreateRegion = (parentId: number | null) => {
     const parentDepth = parentId ? (regionDepthMap.get(parentId) ?? 1) : 0;
     if (parentDepth >= MAX_REGION_DEPTH) {
-      toast.error(`仅支持 Global 下最多 ${MAX_REGION_DEPTH} 级子区域`);
+      toast.error(`Global supports up to ${MAX_REGION_DEPTH} levels of subregions`);
       return;
     }
     setEditingRegion(null);
@@ -437,7 +437,7 @@ export function SitePage() {
       parentId: regionForm.parentId > 0 ? regionForm.parentId : null,
     };
     if (!payload.name || !payload.slug) {
-      toast.error("请填写区域名称与 Slug");
+      toast.error("Enter a region name and slug");
       return;
     }
     if (editingRegion) {
@@ -455,7 +455,7 @@ export function SitePage() {
       regionId: siteForm.regionId > 0 ? siteForm.regionId : null,
     };
     if (!payload.name || !payload.slug) {
-      toast.error("请填写站点名称与 Slug");
+      toast.error("Enter a site name and slug");
       return;
     }
     if (editingSite) {
@@ -498,12 +498,12 @@ export function SitePage() {
     if (selectedType === "global") return "Global";
     if (selectedType === "region") {
       const region = selectedId ? regionById.get(selectedId) : undefined;
-      return region ? `区域 / ${region.name}` : "区域";
+      return region ? `Region / ${region.name}` : "Region";
     }
     const site = selectedId
       ? sites.find((s) => s.id === selectedId)
       : undefined;
-    return site ? `站点 / ${site.name}` : "站点";
+    return site ? `Site / ${site.name}` : "Site";
   }, [selectedType, selectedId, regionById, sites]);
 
   const selectedSite = useMemo(() => {
@@ -601,13 +601,13 @@ export function SitePage() {
     const out: ProbeItem[] = [];
     for (const probeID of probeIDs) {
       out.push(
-        probeByID.get(probeID) ?? { id: probeID, name: `探针 #${probeID}` },
+        probeByID.get(probeID) ?? { id: probeID, name: `Probe #${probeID}` },
       );
     }
     return out
       .slice()
       .sort((a, b) =>
-        (a.name || `探针 #${a.id}`).localeCompare(b.name || `探针 #${b.id}`),
+        (a.name || `Probe #${a.id}`).localeCompare(b.name || `Probe #${b.id}`),
       );
   }, [selectedSite, siteProbes, probeByID]);
 
@@ -751,7 +751,7 @@ export function SitePage() {
             variant="outline"
             className="h-5 px-1.5 text-[10px] font-normal"
           >
-            探针 {siteProbeCountMap.get(site.id) ?? 0}
+            Probes: {siteProbeCountMap.get(site.id) ?? 0}
           </Badge>
           <Button
             variant="ghost"
@@ -875,7 +875,7 @@ export function SitePage() {
     <div className="page-shell min-h-0">
       <div className="page-header">
         <div>
-          <h2 className="page-title">站点管理</h2>
+          <h2 className="page-title">Sites</h2>
         </div>
         <div className="flex items-center gap-2">
           <Button
@@ -894,7 +894,7 @@ export function SitePage() {
             }
           >
             <FolderPlus className="h-4 w-4" />
-            添加子区域
+            Add subregion
           </Button>
           <Button
             className="gap-2"
@@ -909,7 +909,7 @@ export function SitePage() {
             }
           >
             <Plus className="h-4 w-4" />
-            添加站点
+            Add site
           </Button>
         </div>
       </div>
@@ -924,14 +924,14 @@ export function SitePage() {
                   value={search}
                   onChange={(e) => setSearch(e.target.value)}
                   className="h-9 pl-8"
-                  placeholder="搜索区域或站点"
+                  placeholder="Search regions or sites"
                 />
               </div>
               <Button
                 variant="outline"
                 size="icon"
                 className="h-9 w-9 shrink-0"
-                title={isTreeFullyExpanded ? "一键收起" : "一键展开"}
+                title={isTreeFullyExpanded ? "Collapse all" : "Expand all"}
                 onClick={toggleExpandAll}
               >
                 {isTreeFullyExpanded ? (
@@ -985,7 +985,7 @@ export function SitePage() {
               <div className="mb-4 flex items-start justify-between">
                 <div>
                   <h3 className="text-lg font-semibold">{selectedSite.name}</h3>
-                  <p className="text-sm text-muted-foreground">站点详情</p>
+                  <p className="text-sm text-muted-foreground">Site details</p>
                 </div>
                 <div className="flex gap-2">
                   <Button
@@ -994,7 +994,7 @@ export function SitePage() {
                     onClick={() => openEditSite(selectedSite)}
                   >
                     <Pencil className="mr-1 h-3.5 w-3.5" />
-                    编辑
+                    Edit
                   </Button>
                   <Button
                     variant="destructive"
@@ -1008,7 +1008,7 @@ export function SitePage() {
                     }
                   >
                     <Trash2 className="mr-1 h-3.5 w-3.5" />
-                    删除
+                    Delete
                   </Button>
                 </div>
               </div>
@@ -1022,30 +1022,30 @@ export function SitePage() {
                 </div>
                 <div className="rounded-md border p-3">
                   <div className="text-xs text-muted-foreground">
-                    绑定探针数
+                    Assigned probes
                   </div>
                   <div className="mt-1 text-sm">
                     {siteProbeCountMap.get(selectedSite.id) ?? 0}
                   </div>
                 </div>
                 <div className="col-span-2 rounded-md border p-3">
-                  <div className="text-xs text-muted-foreground">所属区域</div>
+                  <div className="text-xs text-muted-foreground">Region</div>
                   <div className="mt-1 text-sm">
                     {(() => {
                       const regionID = toPositiveID(selectedSite.regionId);
                       if (!regionID) return "Global";
-                      return regionById.get(regionID)?.name || "未知区域";
+                      return regionById.get(regionID)?.name || "Unknown region";
                     })()}
                   </div>
                 </div>
                 <div className="col-span-2 rounded-md border p-3">
-                  <div className="text-xs text-muted-foreground">描述</div>
+                  <div className="text-xs text-muted-foreground">Description</div>
                   <div className="mt-1 whitespace-pre-wrap text-sm">
                     {selectedSite.desc || "-"}
                   </div>
                 </div>
                 <div className="rounded-md border p-3">
-                  <div className="text-xs text-muted-foreground">创建时间</div>
+                  <div className="text-xs text-muted-foreground">Created</div>
                   <div className="mt-1 text-sm">
                     {selectedSite.createdAt
                       ? dayjs(selectedSite.createdAt).format(
@@ -1055,7 +1055,7 @@ export function SitePage() {
                   </div>
                 </div>
                 <div className="rounded-md border p-3">
-                  <div className="text-xs text-muted-foreground">更新时间</div>
+                  <div className="text-xs text-muted-foreground">Updated</div>
                   <div className="mt-1 text-sm">
                     {selectedSite.updatedAt
                       ? dayjs(selectedSite.updatedAt).format(
@@ -1068,17 +1068,17 @@ export function SitePage() {
 
               <div className="mt-4 rounded-md border">
                 <div className="border-b px-3 py-2">
-                  <h4 className="text-sm font-semibold">绑定探针信息</h4>
+                  <h4 className="text-sm font-semibold">Assigned probes</h4>
                 </div>
                 <Table>
                   <TableHeader>
                     <TableRow>
                       <TableHead>ID</TableHead>
-                      <TableHead>名称</TableHead>
+                      <TableHead>Name</TableHead>
                       <TableHead>IP</TableHead>
-                      <TableHead>状态</TableHead>
-                      <TableHead>版本</TableHead>
-                      <TableHead>更新时间</TableHead>
+                      <TableHead>Status</TableHead>
+                      <TableHead>Version</TableHead>
+                      <TableHead>Updated</TableHead>
                     </TableRow>
                   </TableHeader>
                   <TableBody>
@@ -1088,7 +1088,7 @@ export function SitePage() {
                           colSpan={6}
                           className="h-16 text-center text-muted-foreground"
                         >
-                          暂无绑定探针
+                          No probes assigned
                         </TableCell>
                       </TableRow>
                     ) : (
@@ -1096,7 +1096,7 @@ export function SitePage() {
                         <TableRow key={probe.id}>
                           <TableCell>{probe.id}</TableCell>
                           <TableCell>
-                            {probe.name || `探针 #${probe.id}`}
+                            {probe.name || `Probe #${probe.id}`}
                           </TableCell>
                           <TableCell>{probe.ip || "-"}</TableCell>
                           <TableCell>
@@ -1131,17 +1131,17 @@ export function SitePage() {
               <Card className="min-h-0 overflow-hidden">
                 <div className="border-b px-4 py-3">
                   <h3 className="text-sm font-semibold">
-                    下级区域（含所有子层级）
+                    Subregions at all levels
                   </h3>
                 </div>
                 <ScrollArea className="h-[calc(50vh-200px)]">
                   <Table>
                     <TableHeader>
                       <TableRow>
-                        <TableHead>名称</TableHead>
+                        <TableHead>Name</TableHead>
                         <TableHead>Slug</TableHead>
-                        <TableHead>层级</TableHead>
-                        <TableHead className="text-right">操作</TableHead>
+                        <TableHead>Level</TableHead>
+                        <TableHead className="text-right">Actions</TableHead>
                       </TableRow>
                     </TableHeader>
                     <TableBody>
@@ -1151,7 +1151,7 @@ export function SitePage() {
                             colSpan={4}
                             className="h-20 text-center text-muted-foreground"
                           >
-                            无子区域
+                            No subregions
                           </TableCell>
                         </TableRow>
                       ) : (
@@ -1211,17 +1211,17 @@ export function SitePage() {
               <Card className="min-h-0 overflow-hidden">
                 <div className="border-b px-4 py-3">
                   <h3 className="text-sm font-semibold">
-                    下级站点（含所有子层级）
+                    Sites at all levels
                   </h3>
                 </div>
                 <ScrollArea className="h-[calc(50vh-200px)]">
                   <Table>
                     <TableHeader>
                       <TableRow>
-                        <TableHead>名称</TableHead>
+                        <TableHead>Name</TableHead>
                         <TableHead>Slug</TableHead>
-                        <TableHead>探针数</TableHead>
-                        <TableHead className="text-right">操作</TableHead>
+                        <TableHead>Probes</TableHead>
+                        <TableHead className="text-right">Actions</TableHead>
                       </TableRow>
                     </TableHeader>
                     <TableBody>
@@ -1231,7 +1231,7 @@ export function SitePage() {
                             colSpan={4}
                             className="h-20 text-center text-muted-foreground"
                           >
-                            无站点
+                            No sites
                           </TableCell>
                         </TableRow>
                       ) : (
@@ -1295,21 +1295,21 @@ export function SitePage() {
       <Dialog open={regionDialogOpen} onOpenChange={setRegionDialogOpen}>
         <DialogContent>
           <DialogHeader>
-            <DialogTitle>{editingRegion ? "编辑区域" : "创建区域"}</DialogTitle>
+            <DialogTitle>{editingRegion ? "Edit region" : "Create region"}</DialogTitle>
             <DialogDescription>
-              Global 下最多支持 {MAX_REGION_DEPTH} 级子区域。
+              Global supports up to {MAX_REGION_DEPTH} levels of subregions.
             </DialogDescription>
           </DialogHeader>
 
           <div className="grid gap-3 py-2">
             <div className="space-y-1">
-              <Label>区域名称</Label>
+              <Label>Region name</Label>
               <Input
                 value={regionForm.name}
                 onChange={(e) =>
                   setRegionForm((prev) => ({ ...prev, name: e.target.value }))
                 }
-                placeholder="例如：华东"
+                placeholder="e.g. East China"
               />
             </div>
             <div className="space-y-1">
@@ -1319,11 +1319,11 @@ export function SitePage() {
                 onChange={(e) =>
                   setRegionForm((prev) => ({ ...prev, slug: e.target.value }))
                 }
-                placeholder="例如：east-china"
+                placeholder="e.g. east-china"
               />
             </div>
             <div className="space-y-1">
-              <Label>父区域</Label>
+              <Label>Parent region</Label>
               <Select
                 value={String(regionForm.parentId)}
                 onValueChange={(v) =>
@@ -1346,13 +1346,13 @@ export function SitePage() {
               </Select>
             </div>
             <div className="space-y-1">
-              <Label>描述</Label>
+              <Label>Description</Label>
               <Textarea
                 value={regionForm.desc}
                 onChange={(e) =>
                   setRegionForm((prev) => ({ ...prev, desc: e.target.value }))
                 }
-                placeholder="可选"
+                placeholder="Optional"
               />
             </div>
           </div>
@@ -1362,11 +1362,11 @@ export function SitePage() {
               variant="outline"
               onClick={() => setRegionDialogOpen(false)}
             >
-              取消
+              Cancel
             </Button>
             <Button onClick={submitRegion} disabled={isBusy}>
               {isBusy && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
-              保存
+              Save
             </Button>
           </DialogFooter>
         </DialogContent>
@@ -1375,22 +1375,22 @@ export function SitePage() {
       <Dialog open={siteDialogOpen} onOpenChange={setSiteDialogOpen}>
         <DialogContent>
           <DialogHeader>
-            <DialogTitle>{editingSite ? "编辑站点" : "创建站点"}</DialogTitle>
+            <DialogTitle>{editingSite ? "Edit site" : "Create site"}</DialogTitle>
             <DialogDescription>
-              站点可挂在 Global 或任意 {MAX_REGION_DEPTH}{" "}
-              级以内区域，且仅站点可绑定探针。
+              Sites can belong to Global or to a region up to {MAX_REGION_DEPTH}{" "}
+              levels deep. Only sites can have probes.
             </DialogDescription>
           </DialogHeader>
 
           <div className="grid gap-3 py-2">
             <div className="space-y-1">
-              <Label>站点名称</Label>
+              <Label>Site name</Label>
               <Input
                 value={siteForm.name}
                 onChange={(e) =>
                   setSiteForm((prev) => ({ ...prev, name: e.target.value }))
                 }
-                placeholder="例如：上海一机房"
+                placeholder="e.g. Shanghai DC 1"
               />
             </div>
             <div className="space-y-1">
@@ -1400,11 +1400,11 @@ export function SitePage() {
                 onChange={(e) =>
                   setSiteForm((prev) => ({ ...prev, slug: e.target.value }))
                 }
-                placeholder="例如：shanghai-1"
+                placeholder="e.g. shanghai-1"
               />
             </div>
             <div className="space-y-1">
-              <Label>所属区域</Label>
+              <Label>Region</Label>
               <Select
                 value={String(siteForm.regionId)}
                 onValueChange={(v) =>
@@ -1427,24 +1427,24 @@ export function SitePage() {
               </Select>
             </div>
             <div className="space-y-1">
-              <Label>描述</Label>
+              <Label>Description</Label>
               <Textarea
                 value={siteForm.desc}
                 onChange={(e) =>
                   setSiteForm((prev) => ({ ...prev, desc: e.target.value }))
                 }
-                placeholder="可选"
+                placeholder="Optional"
               />
             </div>
           </div>
 
           <DialogFooter>
             <Button variant="outline" onClick={() => setSiteDialogOpen(false)}>
-              取消
+              Cancel
             </Button>
             <Button onClick={submitSite} disabled={isBusy}>
               {isBusy && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
-              保存
+              Save
             </Button>
           </DialogFooter>
         </DialogContent>
@@ -1457,14 +1457,14 @@ export function SitePage() {
         <AlertDialogContent>
           <AlertDialogHeader>
             <AlertDialogTitle>
-              确认删除{deleteTarget?.type === "region" ? "区域" : "站点"}？
+              Delete this {deleteTarget?.type === "region" ? "region" : "site"}?
             </AlertDialogTitle>
             <AlertDialogDescription>
-              即将删除「{deleteTarget?.name}」。删除后不可恢复。
+              You are about to delete “{deleteTarget?.name}”. This cannot be undone.
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
-            <AlertDialogCancel>取消</AlertDialogCancel>
+            <AlertDialogCancel>Cancel</AlertDialogCancel>
             <AlertDialogAction
               className="bg-destructive hover:bg-destructive/90"
               onClick={() => {
@@ -1476,7 +1476,7 @@ export function SitePage() {
                 }
               }}
             >
-              确认删除
+              Confirm deletion
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>

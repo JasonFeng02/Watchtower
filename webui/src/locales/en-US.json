@@ -191,6 +191,22 @@
       "avgLatency": "Avg Latency"
     }
   },
+  "pagination": {
+    "results_one": "1 result",
+    "results_other": "{{count}} results",
+    "rows_one": "1 row",
+    "rows_other": "{{count}} rows",
+    "perPage": "Per page",
+    "previous": "Previous",
+    "page": "Page {{page}} of {{totalPages}}",
+    "next": "Next"
+  },
+  "sparkline": {
+    "latency": "Avg. latency",
+    "success": "Success rate",
+    "error": "Could not load data",
+    "empty": "No monitoring data"
+  },
   "probe": {
     "title": "Probes",
     "newProbe": "New Probe",
