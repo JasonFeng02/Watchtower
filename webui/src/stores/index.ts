@@ -1,3 +1,4 @@
+import { apiPost } from "@/lib/api";
 import { create } from "zustand";
 import { persist } from "zustand/middleware";
 
@@ -12,7 +13,7 @@ interface AuthState {
   token: string | null;
   user: User | null;
   setAuth: (token: string, user: User) => void;
-  logout: () => void;
+  logout: () => Promise<void>;
 }
 
 export const useAuthStore = create<AuthState>()(
@@ -24,9 +25,17 @@ export const useAuthStore = create<AuthState>()(
         localStorage.setItem("wt_token", token);
         set({ token, user });
       },
-      logout: () => {
-        localStorage.removeItem("wt_token");
-        set({ token: null, user: null });
+      logout: async () => {
+        const token = localStorage.getItem("wt_token");
+        try {
+          if (token) await apiPost("/auth/logout");
+        } finally {
+          if (localStorage.getItem("wt_token") === token) {
+            localStorage.removeItem("wt_token");
+            set({ token: null, user: null });
+            localStorage.removeItem("wt-auth");
+          }
+        }
       },
     }),
     { name: "wt-auth" },

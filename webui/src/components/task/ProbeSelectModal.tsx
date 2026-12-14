@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo } from "react";
+import { useState, useMemo } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import {
   Dialog,
@@ -11,7 +11,8 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { Checkbox } from "@/components/ui/checkbox";
-import { apiGet, apiPost, api } from "@/lib/api";
+import { apiGet, apiPut } from "@/lib/api";
+import { queryKeys } from "@/lib/queryKeys";
 import { useWorkspace } from "@/lib/workspace";
 import type { TenantTaskOptions } from "@/lib/tenantQuota";
 import { Search, Loader2 } from "lucide-react";
@@ -33,81 +34,50 @@ interface ProbeSelectModalProps {
 }
 
 export function ProbeSelectModal({ taskId, onClose }: ProbeSelectModalProps) {
-  const qc = useQueryClient();
   const { isTenant } = useWorkspace();
+  return taskId === null ? null : (
+    <ProbeBindingEditor key={`${isTenant}:${taskId}`} taskId={taskId} isTenant={isTenant} onClose={onClose} />
+  );
+}
+
+function ProbeBindingEditor({ taskId, isTenant, onClose }: {
+  taskId: number;
+  isTenant: boolean;
+  onClose: () => void;
+}) {
+  const qc = useQueryClient();
   const [searchQuery, setSearchQuery] = useState("");
-  const [selectedIds, setSelectedIds] = useState<number[]>([]);
+  const [draftIds, setDraftIds] = useState<number[] | null>(null);
 
-  // Admin queries
-  const { data: adminProbes, isLoading: loadingAdminProbes } = useQuery({
-    queryKey: ["probes"],
-    queryFn: () => apiGet("/prober"),
-    enabled: taskId !== null && !isTenant,
+  const scope = isTenant ? "tenant" : "admin";
+  const { data: probes, isLoading: loadingProbes, error: probeError, refetch: retryProbes } = useQuery({
+    queryKey: queryKeys.probes.scope(scope),
+    queryFn: () => apiGet(isTenant ? "/tenant/probes" : "/prober"),
   });
 
-  const { data: probeTasks, isLoading: loadingBindings } = useQuery({
-    queryKey: ["probe-tasks"],
-    queryFn: () => apiGet("/relation/prober-task"),
-    enabled: taskId !== null && !isTenant,
-  });
-
-  // Tenant queries
-  const { data: tenantProbes, isLoading: loadingTenantProbes } = useQuery({
-    queryKey: ["probes", "tenant"],
-    queryFn: () => apiGet("/tenant/probes"),
-    enabled: taskId !== null && isTenant,
-  });
-
-  const { data: tenantTasks, isLoading: loadingTenantTasks } = useQuery({
-    queryKey: ["tasks", "tenant"],
-    queryFn: () => apiGet("/tenant/tasks"),
-    enabled: taskId !== null && isTenant,
+  const { data: tasks, isLoading: loadingTasks, error: taskError, refetch: retryTasks } = useQuery({
+    queryKey: queryKeys.tasks.scope(scope),
+    queryFn: () => apiGet(isTenant ? "/tenant/tasks" : "/tasks"),
   });
 
   const { data: tenantOptions } = useQuery({
-    queryKey: ["tenant", "task-options"],
+    queryKey: queryKeys.taskOptions.scope("tenant"),
     queryFn: () => apiGet<TenantTaskOptions>("/tenant/task-options"),
-    enabled: taskId !== null && isTenant,
+    enabled: isTenant,
   });
 
-  const probes = isTenant ? tenantProbes : adminProbes;
-  const loadingProbes = isTenant ? loadingTenantProbes : loadingAdminProbes;
-  const loadingRelation = isTenant ? loadingTenantTasks : loadingBindings;
-
-  const currentTenantTask = useMemo(() => {
-    if (!isTenant || taskId === null || !Array.isArray(tenantTasks)) return null;
-    return tenantTasks.find((t: any) => Number(t.id) === taskId) || null;
-  }, [isTenant, taskId, tenantTasks]);
+  const currentTask = useMemo(() => {
+    if (!Array.isArray(tasks)) return null;
+    return tasks.find((t: any) => Number(t.id) === taskId) || null;
+  }, [taskId, tasks]);
 
   const isProbeSelectable = (probe: any) => {
     if (!isTenant) return true;
     return probe?.available !== false;
   };
 
-  // Init selection
-  useEffect(() => {
-    if (taskId === null) {
-      setSelectedIds([]);
-      setSearchQuery("");
-      return;
-    }
-    if (isTenant) {
-      if (currentTenantTask) {
-        setSelectedIds(
-          Array.isArray(currentTenantTask.probeIds)
-            ? currentTenantTask.probeIds.map(Number)
-            : [],
-        );
-      }
-      return;
-    }
-    if (probeTasks) {
-      const boundProbeIds = probeTasks
-        .filter((pt: any) => pt.taskId === taskId)
-        .map((pt: any) => pt.probeId);
-      setSelectedIds(boundProbeIds);
-    }
-  }, [taskId, isTenant, currentTenantTask, probeTasks]);
+  const selectedIds: number[] = draftIds ?? currentTask?.probeIds ?? [];
+  const readError = probeError || taskError;
 
   const filteredProbes = useMemo(() => {
     if (!Array.isArray(probes)) return [];
@@ -123,23 +93,13 @@ export function ProbeSelectModal({ taskId, onClose }: ProbeSelectModalProps) {
 
   const probeTaskCounts = useMemo(() => {
     const counts: Record<number, number> = {};
-    if (isTenant) {
-      if (Array.isArray(tenantTasks)) {
-        tenantTasks.forEach((task: any) => {
-          (Array.isArray(task?.probeIds) ? task.probeIds : []).forEach((pid: number) => {
-            counts[pid] = (counts[pid] || 0) + 1;
-          });
-        });
-      }
-      return counts;
-    }
-    if (Array.isArray(probeTasks)) {
-      probeTasks.forEach((pt: any) => {
-        counts[pt.probeId] = (counts[pt.probeId] || 0) + 1;
+    (Array.isArray(tasks) ? tasks : []).forEach((task: any) => {
+      (Array.isArray(task?.probeIds) ? task.probeIds : []).forEach((pid: number) => {
+        counts[pid] = (counts[pid] || 0) + 1;
       });
-    }
+    });
     return counts;
-  }, [isTenant, tenantTasks, probeTasks]);
+  }, [tasks]);
 
   const maxBoundProbes = isTenant ? tenantOptions?.limits?.maxBoundProbesPerTask : undefined;
   const overLimit =
@@ -147,72 +107,41 @@ export function ProbeSelectModal({ taskId, onClose }: ProbeSelectModalProps) {
 
   const saveMut = useMutation({
     mutationFn: async (newIds: number[]) => {
-      if (!taskId) return;
-      if (isTenant) {
-        await apiPost(`/tenant/tasks/${taskId}/probes`, { probeIds: newIds });
-        return;
-      }
-      const oldIds = probeTasks
-        .filter((pt: any) => pt.taskId === taskId)
-        .map((pt: any) => pt.probeId);
-
-      const toAdd = newIds.filter((id) => !oldIds.includes(id));
-      const toDel = oldIds.filter((id: number) => !newIds.includes(id));
-
-      const promises: Promise<any>[] = [];
-      toAdd.forEach((pid) => {
-        promises.push(
-          apiPost("/relation/prober-task", { taskId, probeId: pid }),
-        );
-      });
-      toDel.forEach((pid: number) => {
-        promises.push(
-          api("/relation/prober-task", {
-            method: "DELETE",
-            body: JSON.stringify({ taskId, probeId: pid }),
-          }),
-        );
-      });
-
-      await Promise.all(promises);
+      const probeIds = Array.from(new Set(newIds)).sort((a, b) => a - b);
+      await apiPut(isTenant ? `/tenant/tasks/${taskId}/probes` : `/task/scheduled/${taskId}/probes`, { probeIds });
     },
     onSuccess: () => {
       toast.success("探针关联已更新");
-      if (isTenant) {
-        qc.invalidateQueries({ queryKey: ["tasks"] });
-        qc.invalidateQueries({ queryKey: ["probes", "tenant"] });
-      } else {
-        qc.invalidateQueries({ queryKey: ["probe-tasks"] });
-      }
       onClose();
     },
     onError: (err: any) => toast.error(`更新失败: ${err.message}`),
+    onSettled: () => {
+      qc.invalidateQueries({ queryKey: queryKeys.tasks.all() });
+      qc.invalidateQueries({ queryKey: queryKeys.probes.all() });
+      if (isTenant) qc.invalidateQueries({ queryKey: queryKeys.taskOptions.all() });
+    },
   });
 
   const handleToggle = (probe: any) => {
     const probeId = probe.id;
     const currentlySelected = selectedIds.includes(probeId);
-    if (!currentlySelected && !isProbeSelectable(probe)) return;
-    setSelectedIds((prev) =>
-      prev.includes(probeId)
-        ? prev.filter((id) => id !== probeId)
-        : [...prev, probeId],
-    );
+    if (saveMut.isPending || !currentlySelected && !isProbeSelectable(probe)) return;
+    setDraftIds(currentlySelected
+      ? selectedIds.filter(id => id !== probeId)
+      : [...selectedIds, probeId]);
   };
 
   const toggleableProbes = filteredProbes.filter((p: any) => isProbeSelectable(p));
 
   const handleToggleAll = (checked: boolean) => {
     const targetIds = toggleableProbes.map((p: any) => p.id);
-    setSelectedIds((prev) => {
-      const set = new Set(prev);
-      if (checked) {
-        targetIds.forEach((id) => set.add(id));
-      } else {
-        targetIds.forEach((id) => set.delete(id));
-      }
-      return Array.from(set);
-    });
+    const set = new Set(selectedIds);
+    if (checked) {
+      targetIds.forEach(id => set.add(id));
+    } else {
+      targetIds.forEach(id => set.delete(id));
+    }
+    setDraftIds([...set]);
   };
 
   const selectedInToggleable = toggleableProbes.filter((p: any) =>
@@ -223,7 +152,7 @@ export function ProbeSelectModal({ taskId, onClose }: ProbeSelectModalProps) {
   const isIndeterminate = selectedInToggleable > 0 && !isAllSelected;
 
   return (
-    <Dialog open={taskId !== null} onOpenChange={(open) => !open && onClose()}>
+    <Dialog open onOpenChange={(open) => !open && !saveMut.isPending && onClose()}>
       <DialogContent className="sm:max-w-[1000px] flex flex-col max-h-[90vh] p-0 gap-0 overflow-hidden">
         <DialogHeader className="p-6 pb-2 border-b border-border bg-background">
           <div className="flex items-center justify-between">
@@ -251,6 +180,7 @@ export function ProbeSelectModal({ taskId, onClose }: ProbeSelectModalProps) {
                         checked={
                           isIndeterminate ? "indeterminate" : isAllSelected
                         }
+                        disabled={saveMut.isPending || !currentTask || !!readError}
                         onCheckedChange={handleToggleAll}
                       />
                     </TableHead>
@@ -279,10 +209,17 @@ export function ProbeSelectModal({ taskId, onClose }: ProbeSelectModalProps) {
                   </TableRow>
                 </TableHeader>
                 <TableBody>
-                  {loadingProbes || loadingRelation ? (
+                  {loadingProbes || loadingTasks ? (
                     <TableRow>
                       <TableCell colSpan={isTenant ? 5 : 8} className="h-32 text-center">
                         <Loader2 className="mx-auto h-6 w-6 animate-spin" />
+                      </TableCell>
+                    </TableRow>
+                  ) : readError || !currentTask ? (
+                    <TableRow>
+                      <TableCell colSpan={isTenant ? 5 : 8} className="h-32 text-center">
+                        <span role="alert">{readError?.message || "找不到该任务"}</span>
+                        <Button variant="link" onClick={() => { retryTasks(); retryProbes(); }}>重试</Button>
                       </TableCell>
                     </TableRow>
                   ) : filteredProbes.length === 0 ? (
@@ -306,7 +243,7 @@ export function ProbeSelectModal({ taskId, onClose }: ProbeSelectModalProps) {
                           <TableCell onClick={(e) => e.stopPropagation()}>
                             <Checkbox
                               checked={selectedIds.includes(probe.id)}
-                              disabled={!selectable && !selectedIds.includes(probe.id)}
+                              disabled={saveMut.isPending || !selectable && !selectedIds.includes(probe.id)}
                               onCheckedChange={() => handleToggle(probe)}
                             />
                           </TableCell>
@@ -407,7 +344,7 @@ export function ProbeSelectModal({ taskId, onClose }: ProbeSelectModalProps) {
             </Button>
             <Button
               onClick={() => saveMut.mutate(selectedIds)}
-              disabled={saveMut.isPending || overLimit}
+              disabled={saveMut.isPending || overLimit || !currentTask || !!readError || !probes || draftIds === null}
               className="px-8"
             >
               {saveMut.isPending && (

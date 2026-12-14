@@ -14,15 +14,16 @@ function getToken(): string | null {
   return localStorage.getItem("wt_token");
 }
 
-export async function api<T = any>(
+export async function apiResponse(
   path: string,
   options: FetchOptions = {},
-): Promise<T> {
+): Promise<Response> {
   const { params, anonymous = false, ...init } = options;
   const publicRequest = anonymous || path === "/auth/login";
   const method = String(init.method || "GET").toUpperCase();
   const allowReadOnlyWrite =
-    method === "PUT" && path === "/users/me/password";
+    (method === "PUT" && path === "/users/me/password") ||
+    (method === "POST" && path === "/auth/logout");
   const roleType = getStoredRoleType();
 
   if (
@@ -66,6 +67,11 @@ export async function api<T = any>(
     throw new Error("Unauthorized");
   }
 
+  return res;
+}
+
+export async function api<T = any>(path: string, options: FetchOptions = {}): Promise<T> {
+  const res = await apiResponse(path, options);
   const text = await res.text();
   let json: any = {};
   if (text.trim()) {

@@ -10,9 +10,29 @@ const source = (await readFile(new URL('../src/components/task/TaskParamsForm.ts
 const compiled = await transformWithEsbuild(source, 'TaskParamsForm.tsx', {
   loader: 'tsx', jsx: 'transform', jsxFactory: 'createElement',
 });
-const { defaultParams, validateTaskParams, normalizeTaskParams } = await import(
+const { defaultParams, initialTaskParams, validateTaskParams, normalizeTaskParams } = await import(
   `data:text/javascript;base64,${Buffer.from(compiled.code).toString('base64')}`
 );
+
+test('task copies keep configured and disabled thresholds and isolate nested settings', () => {
+  const saved = { headers: { 'X-Service': 'primary' }, thresholdLatA: 0, thresholdLatC: 850 };
+  const draft = initialTaskParams('http', saved);
+  assert.equal(draft.thresholdLatA, 0);
+  assert.equal(draft.thresholdLatC, 850);
+  assert.equal('thresholdLatB' in draft, false);
+  assert.equal(initialTaskParams('http').thresholdLatB, defaultParams.http.thresholdLatB);
+  draft.headers['X-Service'] = 'secondary';
+  assert.equal(saved.headers['X-Service'], 'primary');
+  draft.headers = '{"X-Service":"edited"}';
+  assert.deepEqual(normalizeTaskParams('http', draft).headers, { 'X-Service': 'edited' });
+});
+
+test('platform SQL tasks using a stored password reference can be copied', () => {
+  const draft = initialTaskParams('sql', {
+    host: 'db.example.com', user: 'monitor', database: 'metrics', passwordRef: 'secret://test/monitor',
+  });
+  assert.deepEqual(validateTaskParams('sql', draft), []);
+});
 
 test('WebSocket defaults and all three modes produce valid editable task parameters', () => {
   assert.equal(defaultParams.websocket.timeoutMs, 10000);

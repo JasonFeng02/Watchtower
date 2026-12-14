@@ -1,3 +1,4 @@
+import { normalizeList } from "@/lib/data-utils";
 import { useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import type { TFunction } from "i18next";
@@ -464,19 +465,7 @@ export function MtrDetailDialog({
   );
 }
 
-function normalizeList(data: any): any[] {
-  if (Array.isArray(data)) return data;
-  if (!data || typeof data !== "object") return [];
-  const candidate = pickDefined(
-    data.items,
-    data.list,
-    data.records,
-    data.rows,
-    data.data,
-    data.result,
-  );
-  return Array.isArray(candidate) ? candidate : [];
-}
+
 
 function getRowTaskId(row: any) {
   const value = pickDefined(
@@ -490,15 +479,9 @@ function getRowTaskId(row: any) {
   return value !== undefined ? String(value) : undefined;
 }
 
-function getRowTaskProbeId(row: any) {
-  const value = pickDefined(
-    row?.taskProbeId,
-    row?.task_probe_id,
-    row?.taskProbeID,
-    row?.taskprobeid,
-    row?.task_probe_relation_id,
-  );
-  return value !== undefined ? String(value) : undefined;
+function getRowDispatchId(row: any) {
+  const value = pickDefined(row?.dispatchId, row?.dispatch_id);
+  return value !== undefined && Number(value) !== 0 ? String(value) : undefined;
 }
 
 function getRowProbeId(row: any) {
@@ -650,11 +633,6 @@ export function LogsPage({
   const { data: tasksData = [] } = useWorkspaceTasks(isTenant, "");
   const { data: probesData = [] } = useWorkspaceProbes(isTenant, "");
   const { data: selectableProbes } = useWorkspaceProbes(isTenant, filterTenant);
-  const { data: probeTasksData = [] } = useQuery({
-    queryKey: ["probe-tasks"],
-    queryFn: () => apiGet("/relation/prober-task"),
-    enabled: !isTenant,
-  });
 
   const initialTaskId = String(search?.taskId || search?.task_id || "all");
   const initialStart =
@@ -692,10 +670,6 @@ export function LogsPage({
     );
   }, [taskList, taskTypes, filterTenant]);
   const probeList = useMemo(() => normalizeList(probesData), [probesData]);
-  const probeTaskList = useMemo(
-    () => normalizeList(probeTasksData),
-    [probeTasksData],
-  );
 
   const [appliedFilters, setAppliedFilters] = useState({
     tenantId: filterTenant,
@@ -851,28 +825,15 @@ export function LogsPage({
     return map;
   }, [probeList]);
 
-  const probeTaskMap = useMemo(() => {
-    const map = new Map<string, any>();
-    probeTaskList.forEach((rel: any) => {
-      if (rel?.id !== undefined && rel?.id !== null) {
-        map.set(String(rel.id), rel);
-      }
-    });
-    return map;
-  }, [probeTaskList]);
-
   const normalizedLogs = useMemo(() => {
     const fallbackTaskType =
       Array.isArray(taskTypes) && taskTypes.length === 1
         ? taskTypes[0]
         : undefined;
     return logs.map((row: any) => {
-      const taskProbeId = getRowTaskProbeId(row);
-      const rel = taskProbeId ? probeTaskMap.get(taskProbeId) : undefined;
-      const directTaskId = getRowTaskId(row);
-      const directProbeId = getRowProbeId(row);
-      const taskId = pickText(directTaskId, rel?.taskId, rel?.task_id);
-      const probeId = pickText(directProbeId, rel?.probeId, rel?.probe_id);
+      const dispatchId = getRowDispatchId(row);
+      const taskId = getRowTaskId(row);
+      const probeId = getRowProbeId(row);
       const task = taskId ? taskMap.get(taskId) : undefined;
       const probe = probeId ? probeMap.get(probeId) : undefined;
       const taskNameFromRow = pickText(
@@ -890,13 +851,13 @@ export function LogsPage({
         ...row,
         __taskId: taskId || "-",
         __probeId: probeId || "-",
-        __taskProbeId: taskProbeId || "-",
+        __dispatchId: dispatchId || "-",
         __taskName: getTaskName(task, taskId) || taskNameFromRow || "-",
         __probeName: getProbeName(probe, probeId) || probeNameFromRow || "-",
         __targetAddress: getTaskTarget(task, row, fallbackTaskType),
       };
     });
-  }, [logs, probeMap, taskMap, probeTaskMap, taskTypes]);
+  }, [logs, probeMap, taskMap, taskTypes]);
 
   const totalCount = useMemo(() => {
     const total = pickNumber(

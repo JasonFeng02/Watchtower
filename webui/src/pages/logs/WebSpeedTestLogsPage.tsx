@@ -33,7 +33,7 @@ export function WebSpeedTestLogsPage() {
 
     { key: "taskId", label: "taskId", render: renderInt },
     { key: "probeId", label: "probeId", render: renderInt },
-    { key: "taskProbeId", label: "taskProbeId", render: renderInt },
+    { key: "dispatchId", label: "dispatchId", render: (v: any) => (Number(v) ? renderInt(v) : "-") },
     { key: "url", label: "url", widthClass: "min-w-[220px]", render: renderLongText },
     { key: "browserType", label: "browserType", render: renderMonoText },
 

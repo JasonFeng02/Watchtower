@@ -12,7 +12,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { Checkbox } from "@/components/ui/checkbox";
-import { apiGet, apiPost, api } from "@/lib/api";
+import { apiGet, apiPut } from "@/lib/api";
 import { syncTaskTenantCatalog } from "@/lib/tenantCatalog";
 import { useWorkspace } from "@/lib/workspace";
 import { Search, Loader2, Tag } from "lucide-react";
@@ -88,36 +88,16 @@ export function DimensionSelectModal({
         await syncTaskTenantCatalog("dimensions", dimensions, newIds, taskId);
         return;
       }
-      const oldIds = taskDimensions
-        .filter((td: any) => td.taskId === taskId)
-        .map((td: any) => td.dimensionId);
-
-      const toAdd = newIds.filter((id) => !oldIds.includes(id));
-      const toDel = oldIds.filter((id: number) => !newIds.includes(id));
-
-      const promises: Promise<any>[] = [];
-      toAdd.forEach((did: number) => {
-        promises.push(
-          apiPost("/relation/task-dimension", { taskId, dimensionId: did }),
-        );
-      });
-      toDel.forEach((did: number) => {
-        promises.push(
-          api("/relation/task-dimension", {
-            method: "DELETE",
-            body: JSON.stringify({ taskId, dimensionId: did }),
-          }),
-        );
-      });
-
-      await Promise.all(promises);
+      await apiPut(`/tasks/${taskId}`, { dimensionIds: newIds });
     },
     onSuccess: () => {
       toast.success("统计维度已更新");
+      onClose();
+    },
+    onSettled: () => {
       qc.invalidateQueries({ queryKey: ["task-dimensions"] });
       qc.invalidateQueries({ queryKey: ["tasks"] });
       qc.invalidateQueries({ queryKey: ["dimensions"] });
-      onClose();
     },
     onError: (err: any) => toast.error(`更新失败: ${err.message}`),
   });

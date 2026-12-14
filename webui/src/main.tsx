@@ -17,12 +17,23 @@ function Application() {
   return (
     <QueryClientProvider client={queryClient}>
       <ThemeInitializer>
-        <RouterProvider router={router} />
+        <RouterProvider router={router} context={{queryClient}} />
         <Toaster />
       </ThemeInitializer>
     </QueryClientProvider>
   );
 }
+
+window.addEventListener("vite:preloadError", event => {
+  // A tab open through a deployment can still reference the previous assets.
+  const key = "watchtower:last-chunk-reload";
+  const last = Number(sessionStorage.getItem(key));
+  if (Date.now() - last > 60_000) {
+    sessionStorage.setItem(key, String(Date.now()));
+    event.preventDefault();
+    window.location.reload();
+  }
+});
 
 window.addEventListener("storage", (event) => {
   if (event.key === "wt-auth" || event.key === null) window.location.reload();

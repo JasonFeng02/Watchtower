@@ -1,6 +1,12 @@
+import { getTaskParams } from "@/lib/data-utils";
+import { TaskFormSteps, TaskFormSection, TaskFormFooter, type TaskFormStep } from "@/components/task/TaskFormSteps";
+import { runBatch } from "@/lib/batch";
+import { queryKeys } from "@/lib/queryKeys";
+import { DelegatedTaskCopyDialog } from "@/pages/tenant/CreateTaskDialog";
+import { ProbeChoices, type TenantProbe } from "@/components/task/ProbeChoices";
 import { StatusPageSelect } from "@/components/task/StatusPageSelect";
 import { TenantFilter } from "@/components/TenantFilter";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
@@ -22,7 +28,6 @@ import {
   DialogContent,
   DialogHeader,
   DialogTitle,
-  DialogFooter,
 } from "@/components/ui/dialog";
 import {
   AlertDialog,
@@ -54,6 +59,7 @@ import { bindTaskToTenantCatalog, syncTaskTenantCatalog } from "@/lib/tenantCata
 import { useWorkspace } from "@/lib/workspace";
 import type { TenantTaskOptions } from "@/lib/tenantQuota";
 import {
+  Copy,
   Plus,
   Pencil,
   Trash2,
@@ -81,6 +87,7 @@ import { DimensionSelectModal } from "@/components/task/DimensionSelectModal";
 
 import {
   defaultParams,
+  initialTaskParams,
   TaskParamsForm,
   validateTaskParams,
   normalizeTaskParams,
@@ -88,25 +95,14 @@ import {
 import {
   getTaskTypeLabel,
   normalizeTaskType,
+  usesBoundProbes,
   taskTypeOptions,
 } from "@/lib/taskType";
 import { TablePagination } from "@/components/common/TablePagination";
 import { useTablePagination } from "@/hooks/use-table-pagination";
 import { useWorkspaceTasks } from "@/hooks/use-workspace-tasks";
 
-function getTaskParams(task: any): Record<string, any> {
-  const raw = task?.params;
-  if (!raw) return {};
-  if (typeof raw === "string") {
-    try {
-      return JSON.parse(raw);
-    } catch {
-      return {};
-    }
-  }
-  if (typeof raw === "object") return raw;
-  return {};
-}
+
 
 function getTaskAddress(task: any): string {
   const params = getTaskParams(task);
@@ -150,9 +146,7 @@ function getTaskAddress(task: any): string {
   );
 }
 
-function defaultParamsForTaskType(taskType: string) {
-  return { ...(defaultParams[taskType] || {}) };
-}
+const selectClass = "h-9 w-full appearance-none rounded-md border border-input bg-background px-3 text-sm shadow-xs focus-visible:outline-2 focus-visible:outline-ring disabled:opacity-50";
 
 const CRON_PRESETS = [
   { value: "* * * * * *", label: "每1秒", seconds: 1 },
@@ -170,9 +164,12 @@ export function TaskScheduledPage() {
   const navigate = useNavigate();
   const { isTenant, canWrite, routePrefix } = useWorkspace();
   const editable = !isTenant || canWrite;
-  const [dialogOpen, setDialogOpen] = useState(false);
-  const [step, setStep] = useState<1 | 2>(1);
-  const [editingTask, setEditingTask] = useState<any>(null);
+  const [formMode, setFormMode] = useState<"new" | "edit" | "copy" | null>(null);
+  const [step, setStep] = useState<TaskFormStep>(1);
+  const [sourceTask, setSourceTask] = useState<any>(null);
+  const copying = formMode === "copy";
+  const [delegatedCopy, setDelegatedCopy] = useState<{ tenantId: number; taskId: number } | null>(null);
+  const editingTask = formMode === "edit" ? sourceTask : null;
   const [validationErrors, setValidationErrors] = useState<string[]>([]);
   const [probeModalTaskId, setProbeModalTaskId] = useState<number | null>(null);
   const [dimensionModalTaskId, setDimensionModalTaskId] = useState<
@@ -185,10 +182,9 @@ export function TaskScheduledPage() {
   const [dimensionFilter, setDimensionFilter] = useState("all");
   const [selectedTaskIds, setSelectedTaskIds] = useState<number[]>([]);
   const [batchDeleteOpen, setBatchDeleteOpen] = useState(false);
-  const [selectedDimensionIds, setSelectedDimensionIds] = useState<number[]>(
-    [],
-  );
-  const [submitIntent] = useState(createIdempotentSubmit);
+  const [dimensionDraft, setDimensionDraft] = useState<number[] | null>(null);
+  const [copyProbeSelection, setCopyProbeSelection] = useState<number[]>([]);
+  const submitIntent = useRef(createIdempotentSubmit());
   const [form, setForm] = useState({
     name: "",
     desc: "",
@@ -202,16 +198,22 @@ export function TaskScheduledPage() {
 
   const { data: tasks = [], isLoading } = useWorkspaceTasks(isTenant, tenantId);
 
-  const { data: probeTasks = [] } = useQuery({
-    queryKey: ["probe-tasks"],
-    queryFn: () => apiGet("/relation/prober-task"),
-    enabled: !isTenant,
+  const tenantCopy = copying && isTenant;
+  const tenantProbes = useQuery({
+    queryKey: ["probes", "tenant"],
+    queryFn: () => apiGet<TenantProbe[]>("/tenant/probes"),
+    enabled: tenantCopy,
   });
-  const { data: dimensions = [] } = useQuery({
+  const copyProbeChoices = (tenantProbes.data ?? []).filter((probe) =>
+    form.taskType !== "websocket" || probe.capabilities?.includes("websocket"));
+  const copyProbeIds = copyProbeChoices
+    .filter((probe) => probe.available !== false && probe.licenseRunnable !== false && copyProbeSelection.includes(probe.id))
+    .map((probe) => probe.id);
+  const { data: dimensions = [], isSuccess: dimensionsLoaded, error: dimensionsError, refetch: reloadDimensions } = useQuery({
     queryKey: ["dimensions", isTenant ? "tenant" : "admin"],
     queryFn: () => apiGet(isTenant ? "/tenant/dimensions" : "/dimensions"),
   });
-  const { data: adminTaskDimensions = [] } = useQuery({
+  const { data: adminTaskDimensions = [], isSuccess: bindingsLoaded, error: bindingsError, refetch: reloadBindings } = useQuery({
     queryKey: ["task-dimensions"],
     queryFn: () => apiGet("/relation/task-dimension"),
     enabled: !isTenant,
@@ -225,14 +227,19 @@ export function TaskScheduledPage() {
       })),
     );
   }, [adminTaskDimensions, dimensions, isTenant]);
+  const selectedDimensionIds: number[] = dimensionDraft ?? (Array.isArray(taskDimensions) ? taskDimensions : [])
+    .filter((rel: any) => Number(rel.taskId) === Number(sourceTask?.id))
+    .map((rel: any) => Number(rel.dimensionId));
+  const dimensionsReady = dimensionsLoaded && (isTenant || bindingsLoaded);
+  const dimensionError = dimensionsError || (!isTenant && bindingsError);
   const { data: securityPolicies } = useQuery({
-    queryKey: ["security-policies"],
+    queryKey: queryKeys.sys.securityPolicy(),
     queryFn: () => apiGet("/security/policies"),
     enabled: !isTenant,
     staleTime: 60_000,
   });
   const { data: tenantOptions } = useQuery({
-    queryKey: ["tenant", "task-options"],
+    queryKey: queryKeys.taskOptions.scope("tenant"),
     queryFn: () => apiGet<TenantTaskOptions>("/tenant/task-options"),
     enabled: isTenant,
   });
@@ -254,7 +261,7 @@ export function TaskScheduledPage() {
       });
       base.sort((a, b) => a.seconds - b.seconds);
     }
-    const editingCron = String(editingTask?.cron || "").trim();
+    const editingCron = String(sourceTask?.cron || "").trim();
     if (editingCron && !base.some((item) => item.value === editingCron)) {
       base.push({
         value: editingCron,
@@ -263,7 +270,7 @@ export function TaskScheduledPage() {
       });
     }
     return base;
-  }, [isTenant, minInterval, editingTask]);
+  }, [isTenant, minInterval, sourceTask]);
   const availableTaskTypes = useMemo(() => {
     const all = taskTypeOptions(isTenant ? undefined : securityPolicies);
     if (!isTenant || !tenantOptions?.taskTypes?.length) return all;
@@ -271,32 +278,45 @@ export function TaskScheduledPage() {
     return all.filter((item) => allowed.has(normalizeTaskType(item.value)));
   }, [isTenant, securityPolicies, tenantOptions]);
 
+  const quotaUnavailable = isTenant && (!tenantOptions || tenantOptions.usedTasks >= tenantOptions.limits.maxTasks);
+
   const createMut = useMutation({
     mutationFn: async (data: any) => {
-      if (!isTenant) return apiPost("/tasks", data);
+      if (!isTenant) {
+        await apiPost("/tasks", data);
+        return;
+      }
       const { dimensionIds = [], ...payload } = data;
-      const created = await submitIntent("/tenant/tasks", payload);
+      const created = await submitIntent.current("/tenant/tasks", payload);
       const taskId = Number(created?.id);
       if (taskId > 0) {
-        await bindTaskToTenantCatalog("dimensions", dimensionIds, taskId);
+        try {
+          await bindTaskToTenantCatalog("dimensions", dimensionIds, taskId);
+        } catch (error) {
+          return { taskId, message: error instanceof Error ? error.message : "绑定维度失败" };
+        }
       }
-      return created;
     },
-    onSuccess: () => {
+    onSuccess: (bindingError) => {
       qc.invalidateQueries({ queryKey: ["tasks"] });
       qc.invalidateQueries({ queryKey: ["task-dimensions"] });
       qc.invalidateQueries({ queryKey: ["dimensions"] });
+      qc.invalidateQueries({ queryKey: ["status-pages"] });
       if (isTenant) {
-        qc.invalidateQueries({ queryKey: ["status-pages"] });
-        qc.invalidateQueries({ queryKey: ["tenant", "task-options"] });
+        qc.invalidateQueries({ queryKey: queryKeys.taskOptions.scope("tenant") });
       }
-      setDialogOpen(false);
-      toast.success(t("common.success"));
+      setFormMode(null);
+      if (bindingError) {
+        toast.warning(`任务 #${bindingError.taskId} 已创建，请重新确认维度关联。${bindingError.message}`);
+        setDimensionModalTaskId(bindingError.taskId);
+      } else {
+        toast.success(t("common.success"));
+      }
     },
     onError: (err: any) => {
       if (isTenant) {
         qc.invalidateQueries({ queryKey: ["tasks"] });
-        qc.invalidateQueries({ queryKey: ["tenant", "task-options"] });
+        qc.invalidateQueries({ queryKey: queryKeys.taskOptions.scope("tenant") });
       }
       toast.error(err?.message || t("common.error"));
     },
@@ -317,11 +337,11 @@ export function TaskScheduledPage() {
       qc.invalidateQueries({ queryKey: ["tasks"] });
       qc.invalidateQueries({ queryKey: ["task-dimensions"] });
       qc.invalidateQueries({ queryKey: ["dimensions"] });
+      qc.invalidateQueries({ queryKey: ["status-pages"] });
       if (isTenant) {
-        qc.invalidateQueries({ queryKey: ["status-pages"] });
-        qc.invalidateQueries({ queryKey: ["tenant", "task-options"] });
+        qc.invalidateQueries({ queryKey: queryKeys.taskOptions.scope("tenant") });
       }
-      setDialogOpen(false);
+      setFormMode(null);
       toast.success(t("common.success"));
     },
     onError: (err: any) => toast.error(err?.message || t("common.error")),
@@ -335,7 +355,7 @@ export function TaskScheduledPage() {
       qc.invalidateQueries({ queryKey: ["dimensions"] });
       if (isTenant) {
         qc.invalidateQueries({ queryKey: ["status-pages"] });
-        qc.invalidateQueries({ queryKey: ["tenant", "task-options"] });
+        qc.invalidateQueries({ queryKey: queryKeys.taskOptions.scope("tenant") });
       }
       setSelectedTaskIds((prev) => prev.filter((taskId) => taskId !== id));
       toast.success(t("common.success"));
@@ -343,149 +363,110 @@ export function TaskScheduledPage() {
     onError: (err: any) => toast.error(err?.message || t("common.error")),
   });
   const batchDeleteMut = useMutation({
-    mutationFn: (ids: number[]) =>
-      Promise.all(
-        ids.map((id) =>
-          apiDelete(isTenant ? `/tenant/tasks/${id}` : `/tasks/${id}`),
-        ),
-      ),
-    onSuccess: (_res, ids) => {
+    mutationFn: (ids: number[]) => runBatch(ids, id => apiDelete(isTenant ? `/tenant/tasks/${id}` : `/tasks/${id}`)),
+    onSuccess: ({ succeeded, failed }) => {
       qc.invalidateQueries({ queryKey: ["tasks"] });
       qc.invalidateQueries({ queryKey: ["task-dimensions"] });
       qc.invalidateQueries({ queryKey: ["dimensions"] });
       if (isTenant) {
         qc.invalidateQueries({ queryKey: ["status-pages"] });
-        qc.invalidateQueries({ queryKey: ["tenant", "task-options"] });
+        qc.invalidateQueries({ queryKey: queryKeys.taskOptions.scope("tenant") });
       }
-      setBatchDeleteOpen(false);
-      setSelectedTaskIds((prev) => prev.filter((id) => !ids.includes(id)));
-      toast.success(`已删除 ${ids.length} 个任务`);
+      setSelectedTaskIds(failed);
+      setBatchDeleteOpen(failed.length > 0);
+      if (failed.length) toast.error(`已删除 ${succeeded.length} 个任务，失败 ${failed.length} 个（ID ${failed.join("、")}）`);
+      else toast.success(`已删除 ${succeeded.length} 个任务`);
     },
     onError: (err: any) => toast.error(err?.message || t("common.error")),
   });
 
-  const openNew = () => {
-    setEditingTask(null);
-    setPublication({ enabled: false, ids: [], name: "" });
-    setStep(1);
-    setValidationErrors([]);
-    const tt = availableTaskTypes[0]?.value || "ping";
-    const defaultCron =
-      cronOptions.find((item) => item.value === "0 * * * * *")?.value ||
-      cronOptions[0]?.value ||
-      "0 * * * * *";
+  const openForm = (mode: "new" | "edit" | "copy", task?: any) => {
+    if (mode === "copy" && !isTenant && task.tenantId > 0) {
+      setDelegatedCopy({ tenantId: task.tenantId, taskId: task.id });
+      return;
+    }
+    const taskType = task ? normalizeTaskType(task.taskType) : availableTaskTypes[0]?.value || "ping";
+    const defaultCron = cronOptions.find((item) => item.value === "0 * * * * *")?.value
+      || cronOptions[0]?.value || "0 * * * * *";
+    const ids = Array.isArray(task?.statusPageIds) ? [...task.statusPageIds] : [];
+    setPublication({ enabled: ids.length > 0, ids, name: task?.statusPageName || "" });
     setForm({
-      name: "",
-      desc: "",
-      taskType: tt,
-      mode: "Scheduled",
-      cron: defaultCron,
-      enabled: true,
-    });
-    setParams(defaultParamsForTaskType(tt));
-    setSelectedDimensionIds([]);
-    setDialogOpen(true);
-  };
-  const openEdit = (task: any) => {
-    const taskType = normalizeTaskType(task?.taskType);
-    setEditingTask(task);
-    const statusPageIds = task.statusPageIds || [];
-    setPublication({
-      enabled: statusPageIds.length > 0,
-      ids: statusPageIds,
-      name: task.statusPageName || "",
-    });
-    setStep(1);
-    setValidationErrors([]);
-    setForm({
-      name: task.name,
-      desc: task.desc || "",
+      name: mode === "copy" ? task.name + "（副本）" : task?.name || "",
+      desc: task?.desc || "",
       taskType,
-      mode: task.mode,
-      cron: task.cron,
-      enabled: task.enabled,
+      mode: "Scheduled",
+      cron: task?.cron || defaultCron,
+      enabled: task?.enabled ?? true,
     });
-    const existing =
-      typeof task.params === "string"
-        ? JSON.parse(task.params || "{}")
-        : task.params || {};
-    setParams({ ...defaultParamsForTaskType(taskType), ...existing });
-    const dimIds = (Array.isArray(taskDimensions) ? taskDimensions : [])
-      .filter((rel: any) => rel.taskId === task.id)
-      .map((rel: any) => Number(rel.dimensionId))
-      .filter((id: number) => Number.isFinite(id));
-    setSelectedDimensionIds(dimIds);
-    setDialogOpen(true);
+    setParams(initialTaskParams(taskType, task ? getTaskParams(task) : undefined));
+    setSourceTask(task || null);
+    setDimensionDraft(task ? null : []);
+    setCopyProbeSelection(Array.isArray(task?.probeIds) ? task.probeIds : []);
+    submitIntent.current = createIdempotentSubmit();
+    setValidationErrors([]);
+    setStep(1);
+    setFormMode(mode);
   };
   const handleTypeChange = (tt: string) => {
     setForm({ ...form, taskType: tt });
-    setParams(defaultParamsForTaskType(tt));
+    setParams(initialTaskParams(tt));
     setStep(1);
+  };
+
+  const validateBasics = () => {
+    const errors = validateTaskParams(form.taskType, params);
+    if (!form.name.trim()) errors.push("请输入任务名称");
+    if (!form.cron.trim()) errors.push("请选择执行频率");
+    if (!editingTask && quotaUnavailable) errors.push("本租户任务名额已用完或额度尚未加载");
+    if (tenantCopy && tenantOptions && copyProbeIds.length > tenantOptions.limits.maxBoundProbesPerTask) {
+      errors.push("所选探针数量超过单任务上限");
+    }
+    if (!editingTask && !availableTaskTypes.some((item) => item.value === form.taskType)) {
+      errors.push("请选择当前可用的任务类型");
+    }
+    if (sourceTask && !dimensionsReady) {
+      errors.push(dimensionError ? "读取绑定维度失败，请刷新后重试" : "正在读取绑定维度，请稍候");
+    }
+    if (errors.length) {
+      setStep(1);
+      setValidationErrors(errors);
+      return false;
+    }
+    return true;
   };
 
   const handleNextStep = () => {
-    const errs: string[] = [];
-    if (
-      publication.enabled &&
-      (!publication.ids.length || !publication.name.trim())
-    ) {
-      errs.push("请选择状态页面并填写公开展示名称");
-    }
-    if (!form.name) errs.push("请输入任务名称");
-    if (!form.cron) errs.push("请输入执行频率(Cron)");
-    if (
-      !editingTask &&
-      isTenant &&
-      tenantOptions &&
-      tenantOptions.usedTasks >= tenantOptions.limits.maxTasks
-    ) {
-      errs.push("本租户任务名额已用完");
-    }
-
-    const paramErrs = validateTaskParams(form.taskType, params);
-    errs.push(...paramErrs);
-
-    if (errs.length > 0) {
-      setValidationErrors(errs);
-      return;
-    }
-
-    setStep(2);
-  };
-
-  const handlePrevStep = () => {
-    setStep(1);
+    if (step === 1 && !validateBasics()) return;
+    setValidationErrors([]);
+    setStep(step === 1 ? 2 : 3);
   };
 
   const handleSubmit = () => {
-    const errs = validateTaskParams(form.taskType, params);
-    if (errs.length > 0) {
-      setValidationErrors(errs);
+    if (createMut.isPending || updateMut.isPending || !validateBasics()) return;
+    if (publication.enabled && (!publication.ids.length || !publication.name.trim())) {
+      setStep(3);
+      setValidationErrors(["请选择状态页面并填写公开展示名称"]);
       return;
     }
-
-    if (
-      publication.enabled &&
-      (!publication.ids.length || !publication.name.trim())
-    ) {
-      setValidationErrors([
-        "请选择状态页面并填写公开展示名称",
-      ]);
-      return;
-    }
-
     const data = {
       ...form,
-      ...(isTenant && { name: form.name.trim(), desc: form.desc.trim(), cron: form.cron.trim() }),
+      name: form.name.trim(),
+      desc: form.desc.trim(),
+      cron: form.cron.trim(),
       params: normalizeTaskParams(form.taskType, params),
       dimensionIds: selectedDimensionIds,
       statusPageIds: publication.enabled ? publication.ids : [],
       statusPageName: publication.name.trim(),
+      ...(tenantCopy && { probeIds: copyProbeIds }),
+      ...(copying && !isTenant && { schedulePolicy: sourceTask.schedulePolicy }),
     };
-    editingTask
-      ? updateMut.mutate({ id: editingTask.id, ...data })
-      : createMut.mutate(data);
+    if (editingTask) {
+      updateMut.mutate({ id: editingTask.id, ...data });
+    } else {
+      createMut.mutate(data);
+    }
   };
+  const saving = createMut.isPending || updateMut.isPending;
 
   const scheduledTasks = useMemo(
     () =>
@@ -686,12 +667,8 @@ export function TaskScheduledPage() {
                 <Button
                   size="icon"
                   className="h-9 w-9"
-                  disabled={
-                    isTenant &&
-                    (!tenantOptions ||
-                      tenantOptions.usedTasks >= tenantOptions.limits.maxTasks)
-                  }
-                  onClick={openNew}
+                  disabled={quotaUnavailable}
+                  onClick={() => openForm("new")}
                   title={t("task.newTask")}
                   aria-label={t("task.newTask")}
                 >
@@ -783,9 +760,7 @@ export function TaskScheduledPage() {
                 </TableRow>
               ) : (
                 pagedTasks.map((task: any) => {
-                  const boundProbes = isTenant
-                    ? (Array.isArray(task.probeIds) ? task.probeIds.length : 0)
-                    : probeTasks.filter((pt: any) => pt.taskId === task.id).length;
+                  const boundProbes = Array.isArray(task.probeIds) ? task.probeIds.length : 0;
                   const boundDimensions = (
                     Array.isArray(taskDimensions) ? taskDimensions : []
                   ).filter((td: any) => td.taskId === task.id).length;
@@ -974,7 +949,7 @@ export function TaskScheduledPage() {
                         {taskAddress}
                       </TableCell>
                       <TableCell className="text-center">
-                        {!editable ? (
+                        {!editable || !usesBoundProbes(task) ? (
                           <Badge
                             variant="outline"
                             className="h-6 border-border bg-muted px-2 text-[11px] font-medium"
@@ -1070,12 +1045,28 @@ export function TaskScheduledPage() {
                                     variant="ghost"
                                     size="icon"
                                     className="h-8 w-8 hover:bg-primary/10 hover:text-primary"
-                                    onClick={() => openEdit(task)}
+                                    onClick={() => openForm("edit", task)}
                                   >
                                     <Pencil className="h-4 w-4" />
                                   </Button>
                                 </TooltipTrigger>
                                 <TooltipContent>编辑</TooltipContent>
+                              </Tooltip>
+
+                              <Tooltip>
+                                <TooltipTrigger asChild>
+                                  <Button
+                                    variant="ghost"
+                                    size="icon"
+                                    className="h-8 w-8 hover:bg-primary/10 hover:text-primary"
+                                    aria-label="复制任务"
+                                    disabled={quotaUnavailable}
+                                    onClick={() => openForm("copy", task)}
+                                  >
+                                    <Copy className="h-4 w-4" />
+                                  </Button>
+                                </TooltipTrigger>
+                                <TooltipContent>复制任务</TooltipContent>
                               </Tooltip>
 
                               <div className="flex items-center px-1">
@@ -1150,258 +1141,146 @@ export function TaskScheduledPage() {
         onPageSizeChange={setPageSize}
       />
 
-      <Dialog open={dialogOpen} onOpenChange={setDialogOpen}>
-        <DialogContent className="max-w-2xl max-h-[85vh] overflow-y-auto sm:max-w-[600px]">
-          <DialogHeader>
-            <DialogTitle>
-              {editingTask ? t("task.editTask") : t("task.newTask")} - 步骤{" "}
-              {step}/2
-            </DialogTitle>
+      {delegatedCopy && (
+        <DelegatedTaskCopyDialog
+          tenantId={delegatedCopy.tenantId}
+          taskId={delegatedCopy.taskId}
+          onClose={() => setDelegatedCopy(null)}
+        />
+      )}
+      <Dialog open={formMode !== null} onOpenChange={(open) => { if (!open && !saving) setFormMode(null); }}>
+        <DialogContent aria-describedby={undefined} showCloseButton={false} className="flex max-h-[90dvh] flex-col gap-0 overflow-hidden p-0 sm:max-w-2xl">
+          <DialogHeader className="shrink-0 gap-4 border-b p-5 sm:px-6">
+            <DialogTitle>{copying ? "复制任务" : editingTask ? t("task.editTask") : t("task.newTask")}</DialogTitle>
+            <TaskFormSteps step={step} />
           </DialogHeader>
-          <div className="space-y-4 py-2">
-            {/* Step Indicator */}
-            <div className="flex items-center justify-center space-x-4 mb-4">
-              <div
-                className={`flex items-center space-x-2 ${step >= 1 ? "text-primary" : "text-muted-foreground"}`}
-              >
-                <div
-                  className={`w-8 h-8 rounded-full flex items-center justify-center border-2 ${step >= 1 ? "border-primary bg-primary/10" : "border-muted bg-muted"}`}
-                >
-                  1
-                </div>
-                <span className="text-sm font-medium">基础配置</span>
-              </div>
-              <div className="w-12 h-px bg-border" />
-              <div
-                className={`flex items-center space-x-2 ${step >= 2 ? "text-primary" : "text-muted-foreground"}`}
-              >
-                <div
-                  className={`w-8 h-8 rounded-full flex items-center justify-center border-2 ${step >= 2 ? "border-primary bg-primary/10" : "border-muted bg-muted"}`}
-                >
-                  2
-                </div>
-                <span className="text-sm font-medium">SLA阈值配置</span>
-              </div>
-            </div>
-
+          <div key={step} className="min-h-0 space-y-6 overflow-y-auto px-5 py-5 sm:px-6">
             {step === 1 && (
               <>
-                <div className="grid grid-cols-2 gap-4">
-                  <div className="col-span-2 space-y-1">
-                    <Label>{t("task.taskName")}</Label>
-                    <Input
-                      value={form.name}
-                      onChange={(e) =>
-                        setForm({ ...form, name: e.target.value })
-                      }
-                      placeholder="My Task"
-                    />
-                  </div>
-                  <div className="col-span-2 space-y-1">
-                    <Label>描述</Label>
-                    <Input
-                      value={form.desc}
-                      onChange={(e) =>
-                        setForm({ ...form, desc: e.target.value })
-                      }
-                      placeholder="任务描述 (可选)"
-                    />
-                  </div>
-                  <div className="space-y-1">
-                    <Label>{t("task.taskType")}</Label>
-                    <Select
-                      value={form.taskType}
-                      onValueChange={handleTypeChange}
-                      disabled={!!editingTask}
-                    >
-                      <SelectTrigger className="h-9 w-full">
-                        <SelectValue />
-                      </SelectTrigger>
-                      <SelectContent>
-                        {availableTaskTypes.map((item) => (
-                          <SelectItem key={item.value} value={item.value}>
-                            {item.label}
-                          </SelectItem>
-                        ))}
-                      </SelectContent>
-                    </Select>
-                  </div>
-                  <div className="space-y-1">
-                    <StatusPageSelect enabled={publication.enabled} ids={publication.ids} name={publication.name} onChange={setPublication} />
-                    <Label>{t("task.cron")}</Label>
-                    <Select
-                      value={form.cron}
-                      onValueChange={(value) =>
-                        setForm({ ...form, cron: value })
-                      }
-                    >
-                      <SelectTrigger className="h-9 w-full">
-                        <SelectValue />
-                      </SelectTrigger>
-                      <SelectContent>
-                        {cronOptions.map((item) => (
-                          <SelectItem key={item.value} value={item.value}>
-                            {item.label}
-                          </SelectItem>
-                        ))}
-                      </SelectContent>
-                    </Select>
-                    {isTenant && minInterval > 0 && (
-                      <p className="text-xs text-muted-foreground">
-                        最短任务间隔为 {minInterval} 秒
-                      </p>
-                    )}
-                  </div>
-                  <div className="col-span-2 flex items-center space-x-2 py-1 border rounded-md px-3 h-10 mt-1">
-                    <Checkbox
-                      id="enabledTask"
-                      checked={form.enabled}
-                      onCheckedChange={(v) =>
-                        setForm({ ...form, enabled: !!v })
-                      }
-                    />
-                    <Label
-                      htmlFor="enabledTask"
-                      className="text-sm font-medium leading-none peer-disabled:cursor-not-allowed peer-disabled:opacity-70 cursor-pointer"
-                    >
-                      启用任务
-                    </Label>
-                  </div>
-                  <div className="col-span-2 space-y-2">
-                    <Label>绑定维度（可不绑定）</Label>
-                    <div className="rounded-md border">
-                      <div className="max-h-40 overflow-y-auto p-2 space-y-1">
-                        {(Array.isArray(dimensions) ? dimensions : [])
-                          .length === 0 ? (
-                          <div className="px-2 py-4 text-sm">
-                            暂无可绑定维度
-                          </div>
-                        ) : (
-                          (Array.isArray(dimensions) ? dimensions : []).map(
-                            (dim: any) => (
-                              <label
-                                key={dim.id}
-                                className="flex items-center gap-2 rounded px-2 py-1.5 hover:bg-muted/60"
-                              >
-                                <Checkbox
-                                  checked={selectedDimensionIds.includes(
-                                    dim.id,
-                                  )}
-                                  onCheckedChange={(checked) => {
-                                    setSelectedDimensionIds((prev) =>
-                                      checked
-                                        ? Array.from(new Set([...prev, dim.id]))
-                                        : prev.filter((id) => id !== dim.id),
-                                    );
-                                  }}
-                                />
-                                <span className="text-sm">{dim.name}</span>
-                              </label>
-                            ),
-                          )
+                <TaskFormSection title="任务信息">
+                  <div className="grid gap-4 sm:grid-cols-2">
+                    <div className="grid gap-2">
+                      <Label htmlFor="scheduled-name">{t("task.taskName")}</Label>
+                      <Input id="scheduled-name" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} />
+                    </div>
+                    <div className="grid gap-2">
+                      <Label htmlFor="scheduled-desc">描述（可选）</Label>
+                      <Input id="scheduled-desc" value={form.desc} onChange={(e) => setForm({ ...form, desc: e.target.value })} />
+                    </div>
+                    <div className="grid content-start gap-2">
+                      <Label htmlFor="scheduled-type">{t("task.taskType")}</Label>
+                      <select
+                        id="scheduled-type"
+                        className={selectClass}
+                        value={form.taskType}
+                        onChange={(e) => handleTypeChange(e.target.value)}
+                        disabled={!!editingTask}
+                      >
+                        {!availableTaskTypes.some((item) => item.value === form.taskType) && (
+                          <option value={form.taskType} disabled>{getTaskTypeLabel(form.taskType)}</option>
                         )}
-                      </div>
+                        {availableTaskTypes.map((item) => <option key={item.value} value={item.value}>{item.label}</option>)}
+                      </select>
+                    </div>
+                    <div className="grid gap-2">
+                      <Label htmlFor="scheduled-frequency">{t("task.cron")}</Label>
+                      <select
+                        id="scheduled-frequency"
+                        className={selectClass}
+                        value={form.cron}
+                        onChange={(e) => setForm({ ...form, cron: e.target.value })}
+                      >
+                        {cronOptions.map((item) => <option key={item.value} value={item.value}>{item.label}</option>)}
+                      </select>
+                      {isTenant && minInterval > 0 && (
+                        <p className="text-xs text-muted-foreground">最短任务间隔为 {minInterval} 秒</p>
+                      )}
+                    </div>
+                    <div className="flex items-center gap-3 sm:col-span-2">
+                      <Label htmlFor="scheduled-enabled">启用任务</Label>
+                      <Switch id="scheduled-enabled" checked={form.enabled} onCheckedChange={(enabled) => setForm({ ...form, enabled })} />
                     </div>
                   </div>
-                </div>
-
-                <div className="rounded-lg border bg-muted/20 p-4 mt-2">
-                  <h4 className="mb-4 text-sm text-foreground flex items-center">
-                    <span className="bg-primary/10 text-primary p-1 rounded-md mr-2">
-                      ⚙️
-                    </span>
-                    拨测探针网络执行参数
-                  </h4>
-                  <TaskParamsForm
-                    taskType={form.taskType}
-                    params={params}
-                    setParams={setParams}
-                    step={1}
-                  />
-                </div>
+                </TaskFormSection>
+                <TaskFormSection title="拨测参数">
+                  <TaskParamsForm taskType={form.taskType} params={params} setParams={setParams} step={1} />
+                </TaskFormSection>
+                {tenantCopy && (
+                  tenantProbes.isError ? (
+                    <div className="flex items-center gap-2">
+                      <p role="alert" className="text-sm text-destructive">读取执行探针失败</p>
+                      <Button type="button" variant="outline" size="sm" onClick={() => void tenantProbes.refetch()}>重试</Button>
+                    </div>
+                  ) : !tenantProbes.isSuccess ? (
+                    <p role="status" className="text-sm text-muted-foreground">正在读取执行探针…</p>
+                  ) : (
+                    <div className="space-y-2">
+                      <ProbeChoices
+                        probes={copyProbeChoices}
+                        selected={copyProbeIds}
+                        onChange={setCopyProbeSelection}
+                        limit={tenantOptions?.limits.maxBoundProbesPerTask}
+                      />
+                      {copyProbeIds.length < copyProbeSelection.length && (
+                        <p className="text-sm text-muted-foreground">已略过当前不可用的探针。</p>
+                      )}
+                    </div>
+                  )
+                )}
+                <TaskFormSection title="绑定维度（可选）">
+                  {dimensionError ? (
+                    <div className="flex items-center gap-2">
+                      <p role="alert" className="text-sm text-destructive">读取绑定维度失败</p>
+                      <Button type="button" variant="outline" size="sm" onClick={() => {
+                        void reloadDimensions();
+                        if (!isTenant) void reloadBindings();
+                      }}>重试</Button>
+                    </div>
+                  ) : !dimensionsReady ? (
+                    <p className="text-sm text-muted-foreground">正在读取绑定维度…</p>
+                  ) : dimensions.length === 0 ? (
+                    <p className="text-sm text-muted-foreground">暂无可绑定维度</p>
+                  ) : (
+                    <div className="grid max-h-40 gap-2 overflow-y-auto sm:grid-cols-2">
+                      {dimensions.map((dim: any) => (
+                        <label key={dim.id} className="flex min-w-0 items-center gap-2 rounded-md border px-3 py-2 text-sm">
+                          <input
+                            type="checkbox"
+                            className="size-4 shrink-0 accent-primary"
+                            checked={selectedDimensionIds.includes(dim.id)}
+                            onChange={(e) => setDimensionDraft(e.target.checked
+                              ? [...selectedDimensionIds, dim.id]
+                              : selectedDimensionIds.filter((id) => id !== dim.id))}
+                          />
+                          <span className="break-words">{dim.name}</span>
+                        </label>
+                      ))}
+                    </div>
+                  )}
+                </TaskFormSection>
               </>
             )}
-
-            {step === 2 && (
-              <div className="rounded-lg border bg-muted/20 p-4 mt-2">
-                <h4 className="mb-4 text-sm text-foreground flex items-center">
-                  <span className="bg-primary/10 text-primary p-1 rounded-md mr-2">
-                    📊
-                  </span>
-                  告警等级 SLA 阈值参数
-                </h4>
-                <div className="text-xs mb-4">
-                  设置监控数据指标达到何种程度应视作异常并触发不同等级的报警，若不开启可设置为0或留空。
-                </div>
-                <TaskParamsForm
-                  taskType={form.taskType}
-                  params={params}
-                  setParams={setParams}
-                  step={2}
-                />
-              </div>
+            {step === 2 && <TaskParamsForm taskType={form.taskType} params={params} setParams={setParams} step={2} />}
+            {step === 3 && <StatusPageSelect {...publication} onChange={setPublication} />}
+            {validationErrors.length > 0 && (
+              <ul role="alert" className="space-y-1 text-sm text-destructive">
+                {validationErrors.map((error) => <li key={error}>{error}</li>)}
+              </ul>
             )}
           </div>
-          <DialogFooter className="mt-4 flex sm:justify-between w-full">
-            <Button variant="outline" onClick={() => setDialogOpen(false)}>
-              {t("common.cancel")}
-            </Button>
-            <div className="flex gap-2">
-              {step === 2 && (
-                <Button variant="outline" onClick={handlePrevStep}>
-                  上一步
-                </Button>
-              )}
-              {step === 1 && <Button onClick={handleNextStep}>下一步</Button>}
-              {step === 2 && (
-                <Button
-                  onClick={handleSubmit}
-                  disabled={createMut.isPending || updateMut.isPending}
-                >
-                  {(createMut.isPending || updateMut.isPending) && (
-                    <Loader2 className="mr-2 h-4 w-4 animate-spin" />
-                  )}
-                  {t("common.save")}
-                </Button>
-              )}
-            </div>
-          </DialogFooter>
+          <TaskFormFooter
+            step={step}
+            onCancel={() => setFormMode(null)}
+            onBack={() => { setValidationErrors([]); setStep(step === 3 ? 2 : 1); }}
+            onNext={handleNextStep}
+            onSubmit={handleSubmit}
+            submitLabel={editingTask ? t("common.save") : "创建任务"}
+            pending={saving}
+            quickCreate={copying}
+            disabled={(!!sourceTask && !dimensionsReady) || (tenantCopy && !tenantProbes.isSuccess)}
+          />
         </DialogContent>
       </Dialog>
-
-      {/* Validation AlertDialog */}
-      <AlertDialog
-        open={validationErrors.length > 0}
-        onOpenChange={(open) => !open && setValidationErrors([])}
-      >
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle className="text-destructive flex items-center gap-2">
-              ⚠️ 表单校验失败
-            </AlertDialogTitle>
-            <AlertDialogDescription asChild>
-              <div className="space-y-2">
-                <p className="text-sm">以下字段未通过验证，请修正后重试：</p>
-                <ul className="list-disc pl-5 space-y-1">
-                  {validationErrors.map((err, i) => (
-                    <li
-                      key={i}
-                      className="text-sm text-destructive font-medium"
-                    >
-                      {err}
-                    </li>
-                  ))}
-                </ul>
-              </div>
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogAction onClick={() => setValidationErrors([])}>
-              知道了
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
 
       <AlertDialog open={batchDeleteOpen} onOpenChange={setBatchDeleteOpen}>
         <AlertDialogContent>

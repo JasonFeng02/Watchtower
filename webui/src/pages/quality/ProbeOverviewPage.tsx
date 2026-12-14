@@ -1,11 +1,8 @@
-import { useDeferredValue, useEffect, useMemo, useState } from "react";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useCallback, useDeferredValue, useEffect, useMemo, useState } from "react";
 import { useNavigate, useSearch } from "@tanstack/react-router";
-import dayjs from "dayjs";
 import { useTranslation } from "react-i18next";
 import {
   Activity,
-  ChevronRight,
   Cpu,
   Database,
   Download,
@@ -20,13 +17,12 @@ import {
   Wifi,
 } from "lucide-react";
 
-import { PerformanceECharts } from "@/components/common/PerformanceECharts";
 import { TenantFilter } from "@/components/TenantFilter";
 import { useWorkspaceProbes } from "@/hooks/use-workspace-probes";
 import { useWorkspaceTasks } from "@/hooks/use-workspace-tasks";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardHeader } from "@/components/ui/card";
+import { Card } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import {
@@ -36,18 +32,19 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
-import { apiGet } from "@/lib/api";
 import { useWorkspace } from "@/lib/workspace";
-import {
-  alignPointsToTimeline,
-  buildAlignedTimeline,
-  normalizeLineValue,
-  parseCronIntervalMs,
-} from "@/lib/line-gap";
+import { getProbeName, getTaskTarget, normalizeList, pickText } from "@/lib/data-utils";
+import { TaskSparklineCard, useTaskSparklines, useVisibleIds } from "@/components/quality/TaskSparkline";
 import { getTaskTypeLabel, normalizeTaskType } from "@/lib/taskType";
 import { useThemeStore } from "@/stores";
 
-const AUTO_REFRESH_MS = 10_000;
+const AUTO_REFRESH_MS = 30_000;
+
+function getTimeRangeHours(range: "1h" | "6h" | "24h") {
+  if (range === "1h") return 1;
+  if (range === "6h") return 6;
+  return 24;
+}
 
 const TASK_TYPE_ORDER = [
   "ping",
@@ -76,159 +73,6 @@ const TASK_TYPE_META: Record<
   mtr: { label: "MTR", icon: Route, color: "#0f766e" },
 };
 
-const TASK_METRIC_ENDPOINT: Record<string, string> = {
-  ping: "/stats/raw/ping",
-  http: "/stats/http",
-  websocket: "/stats/websocket",
-  dns: "/stats/dns",
-  filedownload: "/stats/filedownload",
-  webspeedtest: "/stats/webspeedtest",
-  cert: "/stats/cert",
-  sql: "/stats/sql",
-  mtr: "/stats/mtr",
-};
-
-const PRIMARY_LATENCY_FIELD: Record<string, string> = {
-  ping: "icmpTime",
-  http: "responseTime",
-  websocket: "responseTime",
-  dns: "dnsTime",
-  filedownload: "lastByteTime",
-  webspeedtest: "lastByteTime",
-  cert: "sslTime",
-  sql: "queryTime",
-  mtr: "tracertTime",
-};
-
-const DEFAULT_PAGE_SIZE = 2000;
-
-function normalizeList(data: any): any[] {
-  if (Array.isArray(data)) return data;
-  if (!data || typeof data !== "object") return [];
-  if (Array.isArray(data.items)) return data.items;
-  if (Array.isArray(data.list)) return data.list;
-  if (Array.isArray(data.records)) return data.records;
-  if (Array.isArray(data.rows)) return data.rows;
-  return [];
-}
-
-function pickDefined<T = any>(...values: T[]) {
-  return values.find((v) => v !== undefined && v !== null && v !== "") as
-    | T
-    | undefined;
-}
-
-function pickText(...values: any[]) {
-  const value = pickDefined(...values);
-  if (value === undefined || value === null) return undefined;
-  const text = String(value).trim();
-  return text.length > 0 ? text : undefined;
-}
-
-function toNumeric(value: any): number | undefined {
-  if (typeof value === "number" && Number.isFinite(value)) return value;
-  if (typeof value === "boolean") return value ? 1 : 0;
-  if (typeof value === "string") {
-    const text = value.trim();
-    if (/^-?\d+(\.\d+)?$/.test(text)) {
-      const parsed = Number(text);
-      if (Number.isFinite(parsed)) return parsed;
-    }
-  }
-  return undefined;
-}
-
-function parseTimestampMs(value: any): number {
-  if (value instanceof Date) return value.getTime();
-  if (typeof value === "number" && Number.isFinite(value)) {
-    return value < 1_000_000_000_000 ? value * 1000 : value;
-  }
-  if (typeof value === "string") {
-    const text = value.trim();
-    if (!text) return 0;
-    if (/^\d+$/.test(text)) {
-      const num = Number(text);
-      if (!Number.isFinite(num)) return 0;
-      return num < 1_000_000_000_000 ? num * 1000 : num;
-    }
-    const normalized = text.includes(" ") ? text.replace(" ", "T") : text;
-    const ts = dayjs(normalized).valueOf();
-    if (Number.isFinite(ts)) return ts;
-    const fallback = Date.parse(normalized);
-    return Number.isFinite(fallback) ? fallback : 0;
-  }
-  return 0;
-}
-
-function getTaskMetricEndpoint(taskType: string) {
-  return TASK_METRIC_ENDPOINT[normalizeTaskType(taskType)];
-}
-
-function getRelationProbeId(rel: any) {
-  return pickText(rel?.probeId, rel?.probe_id, rel?.proberId, rel?.prober_id);
-}
-
-function getRelationTaskId(rel: any) {
-  return pickText(rel?.taskId, rel?.task_id);
-}
-
-function getProbeName(probe: any, probeId?: string) {
-  return (
-    pickText(
-      probe?.name,
-      probe?.probeName,
-      probe?.probe_name,
-      probe?.displayName,
-      probe?.display_name,
-    ) || (probeId ? `探针-${probeId}` : "-")
-  );
-}
-
-function getTaskTarget(task: any) {
-  const raw = task?.params;
-  const params =
-    typeof raw === "string"
-      ? (() => {
-          try {
-            return JSON.parse(raw);
-          } catch {
-            return {};
-          }
-        })()
-      : raw || {};
-  const taskType = normalizeTaskType(task?.taskType);
-  if (taskType === "dns") {
-    return (
-      params?.domainName ||
-      params?.domain ||
-      params?.domain_name ||
-      params?.url ||
-      "-"
-    );
-  }
-  if (taskType === "sql") {
-    const host = params?.host || "";
-    const port = params?.port ? `:${params.port}` : "";
-    const database = params?.database ? `/${params.database}` : "";
-    return host ? `${host}${port}${database}` : params?.url || "-";
-  }
-  if (taskType === "mtr") {
-    return params?.target || params?.url || "-";
-  }
-  if (taskType === "filedownload" || taskType === "cert") {
-    return params?.url || "-";
-  }
-  return (
-    params?.url ||
-    params?.target ||
-    params?.host ||
-    params?.domainName ||
-    params?.domain_name ||
-    task?.target ||
-    "-"
-  );
-}
-
 function getTypeBadge(type: string) {
   const normalized = normalizeTaskType(type);
   const meta = TASK_TYPE_META[normalized];
@@ -247,321 +91,10 @@ function getTypeBadge(type: string) {
   );
 }
 
-function getFieldLabel(t: (key: string) => string, field: string) {
-  const key = `alert.fields.${field}`;
-  const translated = t(key);
-  return translated === key ? field : translated;
-}
-
-async function fetchPagedRows(
-  endpoint: string,
-  baseParams: Record<string, string | number>,
-  fetchAllPages: boolean,
-  isTenant = false,
-) {
-  if (fetchAllPages && !isTenant) {
-    return apiGet(endpoint, {
-      ...baseParams,
-      all: 1,
-    });
-  }
-
-  const pageSize = isTenant ? 500 : DEFAULT_PAGE_SIZE;
-  const firstResp = await apiGet(endpoint, {
-    ...baseParams,
-    page: 1,
-    pageSize,
-  });
-  const firstItems = normalizeList((firstResp as any)?.items ?? firstResp);
-  return {
-    ...(typeof firstResp === "object" && firstResp ? firstResp : {}),
-    items: firstItems,
-    total: Number((firstResp as any)?.total || firstItems.length),
-    page: Number((firstResp as any)?.page || 1),
-    pageSize: Number((firstResp as any)?.pageSize || pageSize),
-  };
-}
-
-function getTimeRangeHours(range: "1h" | "6h" | "24h") {
-  if (range === "1h") return 1;
-  if (range === "6h") return 6;
-  return 24;
-}
-
-function ProbeTaskTrendCard({
-  task,
-  probe,
-  tenantId,
-  timeRange,
-  refetchInterval,
-}: {
-  task: any;
-  probe: any;
-  tenantId: string;
-  timeRange: "1h" | "6h" | "24h";
-  refetchInterval: number | false;
-}) {
-  const { t } = useTranslation();
-  const { theme } = useThemeStore();
-  const { isTenant, routePrefix } = useWorkspace();
-  const navigate = useNavigate();
-  const isDark = theme === "dark";
-  const taskType = normalizeTaskType(task?.taskType);
-  const metricEndpoint = isTenant
-    ? taskType
-      ? `/tenant/observability/logs/${taskType}`
-      : undefined
-    : getTaskMetricEndpoint(taskType);
-  const chartColor = TASK_TYPE_META[taskType]?.color || "#2563eb";
-  const hours = getTimeRangeHours(timeRange);
-
-  const {
-    data: rawMetricsData,
-    isLoading,
-    isError,
-  } = useQuery({
-    queryKey: [
-      "probe-task-trend",
-      isTenant ? "tenant" : "admin",
-      String(probe?.id ?? ""),
-      String(task?.id ?? ""),
-      taskType,
-      timeRange,
-      tenantId,
-    ],
-    queryFn: () => {
-      const end = dayjs().valueOf();
-      const start = dayjs(end).subtract(hours, "hour").valueOf();
-      return fetchPagedRows(
-        metricEndpoint as string,
-        {
-          taskId: task.id,
-          probeId: probe.id,
-          ...(tenantId ? { tenantId } : {}),
-          start,
-          end,
-        },
-        timeRange !== "1h",
-        isTenant,
-      );
-    },
-    enabled: !!metricEndpoint && !!task?.id && !!probe?.id,
-    refetchInterval,
-  });
-
-  const rows = useMemo(() => {
-    const list = normalizeList((rawMetricsData as any)?.items ?? rawMetricsData);
-    return [...list]
-      .map((row: any) => ({
-        ...row,
-        __timestampMs: parseTimestampMs(row?.timestamp),
-      }))
-      .sort((a, b) => Number(a?.__timestampMs || 0) - Number(b?.__timestampMs || 0));
-  }, [rawMetricsData]);
-
-  const coreMetricField = useMemo(() => {
-    const preferred = PRIMARY_LATENCY_FIELD[taskType];
-    if (
-      preferred &&
-      rows.some((row: any) => toNumeric(row?.[preferred]) !== undefined)
-    ) {
-      return preferred;
-    }
-
-    const dynamic = new Set<string>();
-    rows.forEach((row: any) => {
-      Object.keys(row || {}).forEach((key) => {
-        if (key === "timestamp" || key === "taskId" || key === "probeId" || key === "taskProbeId") {
-          return;
-        }
-        if (key.startsWith("__")) return;
-        if (key === "resultCode") return;
-        if (toNumeric(row?.[key]) !== undefined) {
-          dynamic.add(key);
-        }
-      });
-    });
-    return Array.from(dynamic)[0] || preferred || "responseTime";
-  }, [rows, taskType]);
-
-  const expectedIntervalMs = parseCronIntervalMs(task?.cron);
-  const rawPoints = useMemo(() => {
-    return rows
-      .map((row: any) => {
-        const ts = Number(row?.__timestampMs || 0);
-        if (!Number.isFinite(ts) || ts <= 0) return null;
-        const value = normalizeLineValue(toNumeric(row?.[coreMetricField]), {
-          disconnected: Number(row?.resultCode) !== 2400,
-        });
-        return [ts, value] as [number, number | null];
-      })
-      .filter((point): point is [number, number | null] => Array.isArray(point));
-  }, [coreMetricField, rows]);
-
-  const alignedTime = useMemo(() => {
-    const timestamps = rawPoints
-      .map(([ts]) => ts)
-      .filter((ts) => Number.isFinite(ts) && ts > 0);
-    return buildAlignedTimeline(timestamps, expectedIntervalMs);
-  }, [expectedIntervalMs, rawPoints]);
-
-  const chartPoints = useMemo(() => {
-    return alignPointsToTimeline(
-      rawPoints,
-      alignedTime.timeline,
-      alignedTime.intervalMs,
-      alignedTime.anchorTs,
-    );
-  }, [
-    alignedTime.anchorTs,
-    alignedTime.intervalMs,
-    alignedTime.timeline,
-    rawPoints,
-  ]);
-
-  const latestPoint = useMemo(() => {
-    for (let i = rows.length - 1; i >= 0; i -= 1) {
-      const ts = Number(rows[i]?.__timestampMs || 0);
-      if (ts > 0) return rows[i];
-    }
-    return undefined;
-  }, [rows]);
-
-  const latestTimestamp = Number(latestPoint?.__timestampMs || 0);
-  const metricLabel = getFieldLabel(t, coreMetricField);
-  const timeRangeLabel = t(`probeOverview.${timeRange}`);
-  const hasAnyData = chartPoints.some((point) => point[1] !== null);
-
-  const chartOption = useMemo(
-    () => ({
-      animation: false,
-      grid: { left: 42, right: 14, top: 20, bottom: 26 },
-      xAxis: {
-        type: "time",
-        axisLabel: {
-          color: isDark ? "#a1a1aa" : "#71717a",
-          fontSize: 10,
-          formatter: (value: number) => dayjs(value).format("HH:mm:ss"),
-        },
-        axisLine: {
-          lineStyle: { color: isDark ? "#3f3f46" : "#e4e4e7" },
-        },
-        axisTick: { show: false },
-      },
-      yAxis: {
-        type: "value",
-        axisLabel: {
-          color: isDark ? "#a1a1aa" : "#71717a",
-          fontSize: 10,
-        },
-        splitLine: {
-          lineStyle: { color: isDark ? "#27272a" : "#f4f4f5" },
-        },
-      },
-      tooltip: {
-        trigger: "axis",
-        backgroundColor: isDark ? "rgba(24, 24, 27, 0.96)" : "rgba(255, 255, 255, 0.96)",
-        borderColor: isDark ? "#3f3f46" : "#e4e4e7",
-        borderWidth: 1,
-        textStyle: { color: isDark ? "#f4f4f5" : "#18181b", fontSize: 12 },
-        formatter: (params: any) => {
-          if (!Array.isArray(params) || params.length === 0) return "";
-          const axisValue = Number(params[0]?.axisValue);
-          const axisLabel = Number.isFinite(axisValue)
-            ? dayjs(axisValue).format("MM-DD HH:mm:ss")
-            : params[0]?.axisValueLabel || "-";
-          const rawValue = Array.isArray(params[0]?.value)
-            ? params[0].value[1]
-            : params[0]?.value;
-          return [`<b>${axisLabel}</b>`, `${params[0]?.marker}${metricLabel}: ${rawValue ?? "-"}`].join("<br/>");
-        },
-      },
-      series: [
-        {
-          name: metricLabel,
-          type: "line",
-          smooth: true,
-          connectNulls: false,
-          symbol: "none",
-          showSymbol: false,
-          lineStyle: { width: 2, color: chartColor },
-          itemStyle: { color: chartColor },
-          areaStyle: {
-            color: isDark
-              ? `${chartColor}22`
-              : `${chartColor}16`,
-          },
-          data: chartPoints,
-        },
-      ],
-    }),
-    [chartColor, chartPoints, isDark, metricLabel],
-  );
-
-  return (
-    <Card
-      className="group cursor-pointer"
-      onClick={() =>
-        navigate({ to: `${routePrefix}/task-detail` as any, search: { id: task.id } as any })
-      }
-    >
-      <CardHeader className="space-y-0 p-4 pb-2">
-        <div className="flex items-start justify-between">
-          <div className="flex min-w-0 flex-col gap-1.5">
-            <span className="truncate text-sm font-semibold text-foreground">
-              {task?.name || "-"}
-            </span>
-            {getTypeBadge(task?.taskType)}
-          </div>
-          <ChevronRight className="h-4 w-4 text-muted-foreground" />
-        </div>
-
-      </CardHeader>
-
-      <CardContent className="px-4 pb-4">
-        <div className="mb-2 flex items-center justify-between text-[11px] text-muted-foreground">
-          <span>
-            {metricLabel}
-          </span>
-          <span>
-            {latestTimestamp > 0 ? dayjs(latestTimestamp).format("MM-DD HH:mm:ss") : timeRangeLabel}
-          </span>
-        </div>
-
-        <div className="h-[180px] w-full">
-          {isLoading ? (
-            <div className="flex h-full items-center justify-center">
-              <Loader2 className="h-4 w-4 animate-spin text-muted-foreground" />
-            </div>
-          ) : !metricEndpoint ? (
-            <div className="flex h-full items-center justify-center text-xs text-muted-foreground">
-              {t("probeOverview.noEndpoint")}
-            </div>
-          ) : isError || !hasAnyData ? (
-            <div className="flex h-full items-center justify-center text-xs text-muted-foreground">
-              {t("probeOverview.noMetricData")}
-            </div>
-          ) : (
-            <PerformanceECharts
-              option={chartOption}
-              style={{ height: "100%", width: "100%" }}
-              lttbThreshold={500}
-              disableLineSampling
-              opts={{ renderer: "canvas" }}
-              theme={isDark ? "dark" : ""}
-            />
-          )}
-        </div>
-      </CardContent>
-    </Card>
-  );
-}
-
 export function ProbeOverviewPage() {
   const { t } = useTranslation();
   const navigate = useNavigate();
   const search = useSearch({ strict: false }) as any;
-  const queryClient = useQueryClient();
   const { isAdmin, isTenant, routePrefix } = useWorkspace();
 
   const [tenantId, setTenantId] = useState("");
@@ -569,6 +102,8 @@ export function ProbeOverviewPage() {
   const [typeFilter, setTypeFilter] = useState("all");
   const [timeRange, setTimeRange] = useState<"1h" | "6h" | "24h">("1h");
 
+  const { theme } = useThemeStore();
+  const isDark = theme === "dark";
   const deferredSearchText = useDeferredValue(searchText.trim().toLowerCase());
   const refetchIntervalMs = AUTO_REFRESH_MS;
 
@@ -576,17 +111,6 @@ export function ProbeOverviewPage() {
     useWorkspaceTasks(isTenant, tenantId, refetchIntervalMs);
   const { data: probesData, isLoading: probesLoading, refetch: refetchProbes } =
     useWorkspaceProbes(isTenant, tenantId, refetchIntervalMs);
-  const {
-    data: adminProbeTasksData = [],
-    isLoading: relationsLoading,
-    refetch: refetchProbeTasks,
-  } = useQuery({
-    queryKey: ["probe-tasks"],
-    queryFn: () => apiGet("/relation/prober-task"),
-    enabled: !isTenant,
-    refetchInterval: refetchIntervalMs,
-  });
-
   const probeList = useMemo(() => {
     return [...normalizeList(probesData)].sort((a: any, b: any) => {
       return getProbeName(a, String(a?.id ?? "")).localeCompare(
@@ -610,16 +134,6 @@ export function ProbeOverviewPage() {
     return normalizeList(tasksData);
   }, [tasksData]);
 
-  const probeTasksData = useMemo(() => {
-    if (!isTenant) return adminProbeTasksData;
-    return taskList.flatMap((task: any) =>
-      (Array.isArray(task?.probeIds) ? task.probeIds : []).map((probeId: any) => ({
-        taskId: task.id,
-        probeId,
-      })),
-    );
-  }, [adminProbeTasksData, isTenant, taskList]);
-
   const requestedProbeId = pickText(search.probeId);
   const fallbackProbeId = probeList.length > 0 ? String(probeList[0].id) : "";
   const selectedProbeId =
@@ -637,18 +151,17 @@ export function ProbeOverviewPage() {
     });
   }, [navigate, requestedProbeId, routePrefix, selectedProbeId]);
 
-  const selectedProbe = selectedProbeId ? probeMap.get(selectedProbeId) : undefined;
 
+  // Bindings live on the task (task.probeIds); no relation-table lookup.
   const relatedTaskIds = useMemo(() => {
     const set = new Set<string>();
-    normalizeList(probeTasksData).forEach((rel: any) => {
-      if (getRelationProbeId(rel) === selectedProbeId) {
-        const taskId = getRelationTaskId(rel);
-        if (taskId) set.add(taskId);
+    taskList.forEach((task: any) => {
+      if ((Array.isArray(task?.probeIds) ? task.probeIds : []).some((id: any) => String(id) === selectedProbeId)) {
+        set.add(String(task.id));
       }
     });
     return set;
-  }, [probeTasksData, selectedProbeId]);
+  }, [taskList, selectedProbeId]);
 
   const probeTasks = useMemo(() => {
     return taskList
@@ -680,7 +193,7 @@ export function ProbeOverviewPage() {
     return [...ordered, ...extra];
   }, [probeTasks]);
 
-  const isLoading = tasksLoading || probesLoading || (!isTenant && relationsLoading);
+  const isLoading = tasksLoading || probesLoading;
   useEffect(() => {
     if (!isLoading && typeFilter !== "all" && !taskTypeOptions.includes(typeFilter)) {
       setTypeFilter("all");
@@ -701,17 +214,20 @@ export function ProbeOverviewPage() {
     });
   }, [deferredSearchText, probeTasks, typeFilter]);
 
+  const { visible, register } = useVisibleIds();
+  const sparklines = useTaskSparklines(visible, {
+    scope: isTenant ? "tenant" : "admin",
+    isTenant,
+    hours: getTimeRangeHours(timeRange),
+    probeId: selectedProbeId || undefined,
+  });
+  const openTask = useCallback(
+    (taskId: number) => navigate({ to: `${routePrefix}/task-detail` as any, search: { id: taskId } as any }),
+    [navigate, routePrefix],
+  );
+
   const handleRefresh = async () => {
-    await Promise.all([
-      refetchTasks(),
-      refetchProbes(),
-      ...(isTenant ? [] : [refetchProbeTasks()]),
-    ]);
-    if (selectedProbeId) {
-      await queryClient.invalidateQueries({
-        queryKey: ["probe-task-trend", isTenant ? "tenant" : "admin", selectedProbeId],
-      });
-    }
+    await Promise.all([refetchTasks(), refetchProbes(), sparklines.refetch()]);
   };
 
   return (
@@ -825,13 +341,18 @@ export function ProbeOverviewPage() {
           ) : (
             <div className="grid auto-rows-max grid-cols-1 gap-4 pb-6 md:grid-cols-2 xl:grid-cols-3">
               {filteredTasks.map((task: any) => (
-                <ProbeTaskTrendCard
+                <TaskSparklineCard
                   key={task.id}
-                  task={task}
-                  probe={selectedProbe}
-                  tenantId={tenantId}
-                  timeRange={timeRange}
-                  refetchInterval={refetchIntervalMs}
+                  id={String(task.id)}
+                  register={register}
+                  title={task?.name || "-"}
+                  badge={getTypeBadge(task?.taskType)}
+                  points={sparklines.series[String(task.id)]}
+                  isError={sparklines.isError}
+                  hoursLabel={timeRange}
+                  color={TASK_TYPE_META[normalizeTaskType(task?.taskType)]?.color}
+                  isDark={isDark}
+                  onOpen={() => openTask(task.id)}
                 />
               ))}
             </div>

@@ -1,11 +1,10 @@
-import { Checkbox } from "@/components/ui/checkbox";
-
 export interface TenantProbe {
   id: number;
   name: string;
   region?: string;
   online?: boolean;
   available?: boolean;
+  executable?: boolean;
   capabilities?: string[];
   licenseInvalid?: boolean;
   licenseRunnable?: boolean;
@@ -28,9 +27,11 @@ export function ProbeChoices({ probes, selected, onChange, limit, label = "执�
       <div className="grid max-h-48 gap-2 overflow-y-auto sm:grid-cols-2">
         {probes.map(probe => (
           <label key={probe.id} className="flex items-start gap-3 rounded-md border p-3 text-sm">
-            <Checkbox disabled={!selected.includes(probe.id) && (probe.available === false || probe.licenseRunnable === false || (limit !== undefined && selected.length >= limit))} checked={selected.includes(probe.id)} onCheckedChange={checked => {
-              onChange(checked === true ? [...selected, probe.id] : selected.filter(id => id !== probe.id));
-            }} />
+            <input type="checkbox" className="mt-0.5 size-4 shrink-0 accent-primary"
+              disabled={!selected.includes(probe.id) && (probe.available === false || probe.licenseRunnable === false || (limit !== undefined && selected.length >= limit))}
+              checked={selected.includes(probe.id)} onChange={event => {
+                onChange(event.target.checked ? [...selected, probe.id] : selected.filter(id => id !== probe.id));
+              }} />
             <span>
               <span className="block font-medium">{probe.name || ("探针 #" + probe.id)}</span>
               <span className="text-xs text-muted-foreground">

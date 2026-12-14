@@ -38,6 +38,12 @@ test('auditor still cannot create tasks but can change own password and read ent
   await apiGet('/auth/entitlements');
   assert.equal(calls.length, 2);
 });
+test('auditor logout posts the current credential for server revocation', async () => {
+  await apiPost('/auth/logout');
+  assert.equal(calls[0].url, '/api/v1/auth/logout');
+  assert.equal(calls[0].options.method, 'POST');
+  assert.equal(calls[0].options.headers.Authorization, 'Bearer expired-token');
+});
 test('invalid login displays server error without a redirect', async () => {
   globalThis.fetch = async () => new Response(JSON.stringify({ code: 401, message: '用户名或密码错误' }), { status: 401 });
   await assert.rejects(apiPost('/auth/login', {}), /用户名或密码错误/);

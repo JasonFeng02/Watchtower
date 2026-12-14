@@ -1,14 +1,8 @@
 import { Label } from "@/components/ui/label";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
-import { Checkbox } from "@/components/ui/checkbox";
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select";
+import { Switch } from "@/components/ui/switch";
+import { useId, type ReactNode } from "react";
 
 export const ipRegex =
   /^(25[0-5]|2[0-4][0-9]|[01]?[0-9][0-9]?)\.(25[0-5]|2[0-4][0-9]|[01]?[0-9][0-9]?)\.(25[0-5]|2[0-4][0-9]|[01]?[0-9][0-9]?)\.(25[0-5]|2[0-4][0-9]|[01]?[0-9][0-9]?)$/;
@@ -163,6 +157,7 @@ export const defaultParams: Record<string, any> = {
   },
   sql: {
     databaseType: "MySQL",
+    tls: true,
     host: "",
     port: 3306,
     database: "",
@@ -189,9 +184,17 @@ function isPluginTaskType(taskType: string) {
   return /^plugin:[a-z0-9._-]+$/.test(String(taskType || "").trim().toLowerCase());
 }
 
-/**
- * Custom Validator export, used by parent components before skipping to Step 2.
- */
+export function initialTaskParams(taskType: string, saved?: Record<string, unknown>) {
+  const defaults = { ...defaultParams[taskType] };
+  if (saved) {
+    // Missing thresholds on a saved task are disabled. Defaults apply only to new tasks.
+    for (const field of Object.keys(defaults)) {
+      if (field.startsWith("threshold") && !(field in saved)) delete defaults[field];
+    }
+  }
+  return structuredClone({ ...defaults, ...saved });
+}
+
 export function validateTaskParams(taskType: string, params: any) {
   const errors: string[] = [];
   try {
@@ -365,7 +368,9 @@ export function validateTaskParams(taskType: string, params: any) {
       if (!params.port) errors.push("请输入端口号");
       if (!params.database) errors.push("请输入数据库名");
       if (!params.user) errors.push("请输入用户名");
-      if (!params.password) errors.push("请输入密码");
+      if (!params.password && !params.passwordRef?.trim() && !params.password_ref?.trim()) {
+        errors.push("请输入密码或密码引用");
+      }
       if (!params.connectionTimeoutMs || params.connectionTimeoutMs < 100)
         errors.push("连接超时时间至少为100ms");
     } else if (taskType === "mtr") {
@@ -391,6 +396,10 @@ export function validateTaskParams(taskType: string, params: any) {
 
 // Keep the API payload structured while allowing the same JSON header editor as HTTP.
 export function normalizeTaskParams(taskType: string, params: any) {
+  if (taskType === "http" && typeof params.headers === "string") {
+    const headers = parseHTTPHeaders(params.headers);
+    if (headers.ok) return { ...params, headers: headers.value };
+  }
   if (taskType !== "websocket") return params;
   const headers = parseHTTPHeaders(params.headers);
   const subprotocols = typeof params.subprotocols === "string"
@@ -437,60 +446,58 @@ function WebSocketParamsForm({
     );
   }
   return (
-    <div className="grid grid-cols-2 gap-3">
-      <div className="col-span-2">
+    <div className="grid gap-4 sm:grid-cols-2">
+      <div className="sm:col-span-2">
         <ParamField label="WebSocket URL" value={params.url}
           onChange={(value) => set("url", value)} placeholder="wss://example.com/ws" />
       </div>
       <div>
-        <Label className="text-xs text-muted-foreground">检测模式</Label>
-        <Select value={mode} onValueChange={setMode}>
-          <SelectTrigger className="h-8"><SelectValue /></SelectTrigger>
-          <SelectContent>
-            <SelectItem value="handshake">握手</SelectItem>
-            <SelectItem value="ping">Ping/Pong</SelectItem>
-            <SelectItem value="message">业务消息</SelectItem>
-          </SelectContent>
-        </Select>
+        <ParamSelect
+          label="检测模式"
+          value={mode} onValueChange={setMode}
+        >
+          <option value="handshake">握手</option>
+          <option value="ping">Ping/Pong</option>
+          <option value="message">业务消息</option>
+        </ParamSelect>
       </div>
       <ParamField label="超时时间（毫秒）" value={params.timeoutMs ?? 10000}
         onChange={(value) => set("timeoutMs", value)} type="number" />
-      <div className="col-span-2 flex items-center gap-2">
-        <Checkbox id="websocketSslVerify" checked={params.sslVerify !== false}
+      <div className="sm:col-span-2 flex items-center gap-2">
+        <Switch id="websocketSslVerify" checked={params.sslVerify !== false}
           onCheckedChange={(value) => set("sslVerify", !!value)} />
         <Label htmlFor="websocketSslVerify" className="text-xs font-normal">验证 TLS 证书（wss）</Label>
       </div>
-      <div className="col-span-2">
+      <div className="sm:col-span-2">
         <ParamField label="子协议（逗号分隔，可选）"
           value={Array.isArray(params.subprotocols) ? params.subprotocols.join(",") : params.subprotocols || ""}
           onChange={(value: string) => set("subprotocols", value)} placeholder="graphql-transport-ws" />
       </div>
-      <div className="col-span-2 space-y-1">
+      <div className="sm:col-span-2 space-y-1">
         <Label className="text-xs text-muted-foreground">请求头（JSON，可选）</Label>
         <Textarea value={headersText} onChange={(event) => set("headers", event.target.value)}
           placeholder={'{"Authorization":"Bearer token"}'} className="min-h-[90px] text-xs font-mono" />
       </div>
       {mode === "message" && (
         <>
-          <div className="col-span-2 space-y-1">
+          <div className="sm:col-span-2 space-y-1">
             <Label className="text-xs text-muted-foreground">发送文本消息</Label>
             <Textarea value={params.message ?? ""} onChange={(event) => set("message", event.target.value)}
               placeholder={'{"action":"ping"}'} className="min-h-[90px] text-xs font-mono" />
           </div>
-          <div className="col-span-2">
-            <Label className="text-xs text-muted-foreground">响应消息匹配</Label>
-            <Select value={params.matchType || "none"} onValueChange={(value) => set("matchType", value)}>
-              <SelectTrigger className="h-8"><SelectValue /></SelectTrigger>
-              <SelectContent>
-                <SelectItem value="none">收到消息即成功</SelectItem>
-                <SelectItem value="contains">包含匹配</SelectItem>
-                <SelectItem value="exact">完全匹配</SelectItem>
-                <SelectItem value="regex">正则匹配</SelectItem>
-              </SelectContent>
-            </Select>
+          <div className="sm:col-span-2">
+            <ParamSelect
+              label="响应消息匹配"
+              value={params.matchType || "none"} onValueChange={(value) => set("matchType", value)}
+            >
+              <option value="none">收到消息即成功</option>
+              <option value="contains">包含匹配</option>
+              <option value="exact">完全匹配</option>
+              <option value="regex">正则匹配</option>
+            </ParamSelect>
           </div>
           {(params.matchType || "none") !== "none" && (
-            <div className="col-span-2 space-y-1">
+            <div className="sm:col-span-2 space-y-1">
               <Label className="text-xs text-muted-foreground">期望响应消息</Label>
               <Textarea value={params.expectedResponse ?? ""}
                 onChange={(event) => set("expectedResponse", event.target.value)} className="text-xs font-mono" />
@@ -549,6 +556,28 @@ function PluginParamsForm({
   );
 }
 
+function ParamSelect({ label, value, onValueChange, children }: {
+  label: string;
+  value: string;
+  onValueChange: (value: string) => void;
+  children: ReactNode;
+}) {
+  const id = useId();
+  return (
+    <div className="space-y-1">
+      <Label htmlFor={id} className="text-xs text-muted-foreground">{label}</Label>
+      <select
+        id={id}
+        value={value}
+        onChange={(event) => onValueChange(event.target.value)}
+        className="h-9 w-full appearance-none rounded-md border border-input bg-background px-3 text-sm focus-visible:outline-ring"
+      >
+        {children}
+      </select>
+    </div>
+  );
+}
+
 function ParamField({
   label,
   value,
@@ -562,17 +591,19 @@ function ParamField({
   type?: string;
   placeholder?: string;
 }) {
+  const id = useId();
   return (
     <div className="space-y-1">
-      <Label className="text-xs text-muted-foreground">{label}</Label>
+      <Label htmlFor={id} className="text-xs text-muted-foreground">{label}</Label>
       <Input
+        id={id}
         type={type}
         value={value ?? ""}
         onChange={(e) =>
           onChange(type === "number" ? Number(e.target.value) : e.target.value)
         }
         placeholder={placeholder}
-        className="h-8 text-sm"
+        className="h-9 text-sm"
       />
     </div>
   );
@@ -596,7 +627,7 @@ function PingParamsForm({
         <div className="text-sm font-medium border-b pb-2">
           丢包率告警阈值 (%)
         </div>
-        <div className="grid grid-cols-3 gap-3">
+        <div className="grid gap-3 sm:grid-cols-3">
           <ParamField
             label="阈值 A (警告)"
             value={params.thresholdLossA}
@@ -619,7 +650,7 @@ function PingParamsForm({
         <div className="text-sm font-medium border-b pb-2 pt-2">
           RTT 延迟告警阈值 (ms)
         </div>
-        <div className="grid grid-cols-3 gap-3">
+        <div className="grid gap-3 sm:grid-cols-3">
           <ParamField
             label="阈值 A (警告)"
             value={params.thresholdRttA}
@@ -644,8 +675,8 @@ function PingParamsForm({
   }
 
   return (
-    <div className="grid grid-cols-2 gap-3">
-      <div className="col-span-2">
+    <div className="grid gap-4 sm:grid-cols-2">
+      <div className="sm:col-span-2">
         <ParamField
           label="目标地址 (URL/IP/域名)"
           value={params.url}
@@ -654,8 +685,8 @@ function PingParamsForm({
         />
       </div>
       <div>
-        <Label className="text-xs text-muted-foreground">协议</Label>
-        <Select
+        <ParamSelect
+          label="协议"
           value={params.protocol ?? "ICMP"}
           onValueChange={(value) => {
             set("protocol", value);
@@ -663,15 +694,10 @@ function PingParamsForm({
             else if (!params.port) set("port", 80);
           }}
         >
-          <SelectTrigger className="h-8">
-            <SelectValue />
-          </SelectTrigger>
-          <SelectContent>
-            <SelectItem value="ICMP">ICMP</SelectItem>
-            <SelectItem value="TCP">TCP</SelectItem>
-            <SelectItem value="UDP">UDP</SelectItem>
-          </SelectContent>
-        </Select>
+          <option value="ICMP">ICMP</option>
+          <option value="TCP">TCP</option>
+          <option value="UDP">UDP</option>
+        </ParamSelect>
       </div>
       {(params.protocol === "TCP" || params.protocol === "UDP") && (
         <ParamField
@@ -724,7 +750,7 @@ function HttpParamsForm({
         <div className="text-sm font-medium border-b pb-2">
           延迟告警阈值 (ms)
         </div>
-        <div className="grid grid-cols-3 gap-3">
+        <div className="grid gap-3 sm:grid-cols-3">
           <ParamField
             label="阈值 A (警告)"
             value={params.thresholdLatA}
@@ -749,8 +775,8 @@ function HttpParamsForm({
   }
 
   return (
-    <div className="grid grid-cols-2 gap-3">
-      <div className="col-span-2">
+    <div className="grid gap-4 sm:grid-cols-2">
+      <div className="sm:col-span-2">
         <ParamField
           label="检查 URL"
           value={params.url}
@@ -759,26 +785,21 @@ function HttpParamsForm({
         />
       </div>
       <div>
-        <Label className="text-xs text-muted-foreground">请求方法</Label>
-        <Select
+        <ParamSelect
+          label="请求方法"
           value={params.method ?? "GET"}
           onValueChange={(value) => set("method", value)}
         >
-          <SelectTrigger className="h-8">
-            <SelectValue />
-          </SelectTrigger>
-          <SelectContent>
-            {["GET", "POST", "PUT", "DELETE", "HEAD"].map((m) => (
-              <SelectItem key={m} value={m}>
-                {m}
-              </SelectItem>
-            ))}
-          </SelectContent>
-        </Select>
+          {["GET", "POST", "PUT", "DELETE", "HEAD"].map((m) => (
+            <option key={m} value={m}>
+              {m}
+            </option>
+          ))}
+        </ParamSelect>
       </div>
       <div className="flex flex-col justify-end pb-1">
         <div className="flex items-center gap-2">
-          <Checkbox
+          <Switch
             id="sslVerify"
             checked={params.sslVerify}
             onCheckedChange={(v) => set("sslVerify", !!v)}
@@ -794,7 +815,7 @@ function HttpParamsForm({
         onChange={(v) => set("timeout", v)}
         type="number"
       />
-      <div className="col-span-2 space-y-1">
+      <div className="sm:col-span-2 space-y-1">
         <Label className="text-xs text-muted-foreground">
           请求头 (JSON，可选)
         </Label>
@@ -805,25 +826,20 @@ function HttpParamsForm({
           className="min-h-[90px] text-xs font-mono"
         />
       </div>
-      <div className="col-span-2">
-        <Label className="text-xs text-muted-foreground">成功判定规则</Label>
-        <Select
+      <div className="sm:col-span-2">
+        <ParamSelect
+          label="成功判定规则"
           value={successCondition}
           onValueChange={(value) => set("successCondition", value)}
         >
-          <SelectTrigger className="h-8">
-            <SelectValue />
-          </SelectTrigger>
-          <SelectContent>
-            <SelectItem value="none">默认（无网络错误即成功）</SelectItem>
-            <SelectItem value="statusRange">状态码范围匹配</SelectItem>
-            <SelectItem value="statusCode">状态码精确匹配</SelectItem>
-            <SelectItem value="statusClass">状态码分类匹配（2xx/3xx...）</SelectItem>
-            <SelectItem value="bodyContains">响应体包含匹配</SelectItem>
-            <SelectItem value="bodyExact">响应体完全匹配</SelectItem>
-            <SelectItem value="bodyRegex">响应体正则匹配</SelectItem>
-          </SelectContent>
-        </Select>
+          <option value="none">默认（无网络错误即成功）</option>
+          <option value="statusRange">状态码范围匹配</option>
+          <option value="statusCode">状态码精确匹配</option>
+          <option value="statusClass">状态码分类匹配（2xx/3xx...）</option>
+          <option value="bodyContains">响应体包含匹配</option>
+          <option value="bodyExact">响应体完全匹配</option>
+          <option value="bodyRegex">响应体正则匹配</option>
+        </ParamSelect>
       </div>
       {successCondition === "statusRange" && (
         <>
@@ -842,7 +858,7 @@ function HttpParamsForm({
         </>
       )}
       {successCondition === "statusCode" && (
-        <div className="col-span-2">
+        <div className="sm:col-span-2">
           <ParamField
             label="期望状态码"
             value={params.expectedStatusCode}
@@ -852,28 +868,23 @@ function HttpParamsForm({
         </div>
       )}
       {successCondition === "statusClass" && (
-        <div className="col-span-2">
-          <Label className="text-xs text-muted-foreground">状态码分类</Label>
-          <Select
+        <div className="sm:col-span-2">
+          <ParamSelect
+            label="状态码分类"
             value={params.expectedStatusClass ?? "2xx"}
             onValueChange={(value) => set("expectedStatusClass", value)}
           >
-            <SelectTrigger className="h-8">
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value="2xx">2xx</SelectItem>
-              <SelectItem value="3xx">3xx</SelectItem>
-              <SelectItem value="4xx">4xx</SelectItem>
-              <SelectItem value="5xx">5xx</SelectItem>
-            </SelectContent>
-          </Select>
+            <option value="2xx">2xx</option>
+            <option value="3xx">3xx</option>
+            <option value="4xx">4xx</option>
+            <option value="5xx">5xx</option>
+          </ParamSelect>
         </div>
       )}
       {(successCondition === "bodyContains" ||
         successCondition === "bodyExact" ||
         successCondition === "bodyRegex") && (
-        <div className="col-span-2">
+        <div className="sm:col-span-2">
           <ParamField
             label="期望响应体匹配值"
             value={params.expectedBody}
@@ -912,8 +923,8 @@ function DnsParamsForm({
   }
 
   return (
-    <div className="grid grid-cols-2 gap-3">
-      <div className="col-span-2">
+    <div className="grid gap-4 sm:grid-cols-2">
+      <div className="sm:col-span-2">
         <ParamField
           label="被解析域名"
           value={params.domainName}
@@ -921,7 +932,7 @@ function DnsParamsForm({
           placeholder="example.com"
         />
       </div>
-      <div className="col-span-2">
+      <div className="sm:col-span-2">
         <ParamField
           label="DNS 服务器 (逗号分隔)"
           value={
@@ -941,7 +952,7 @@ function DnsParamsForm({
           placeholder="8.8.8.8,2001:4860:4860::8888"
         />
       </div>
-      <div className="col-span-2">
+      <div className="sm:col-span-2">
         <ParamField
           label="期望返回的 IP (逗号分隔)"
           value={
@@ -962,19 +973,14 @@ function DnsParamsForm({
         />
       </div>
       <div>
-        <Label className="text-xs text-muted-foreground">查询协议</Label>
-        <Select
+        <ParamSelect
+          label="查询协议"
           value={params.protocol ?? "UDP"}
           onValueChange={(value) => set("protocol", value)}
         >
-          <SelectTrigger className="h-8">
-            <SelectValue />
-          </SelectTrigger>
-          <SelectContent>
-            <SelectItem value="UDP">UDP</SelectItem>
-            <SelectItem value="TCP">TCP</SelectItem>
-          </SelectContent>
-        </Select>
+          <option value="UDP">UDP</option>
+          <option value="TCP">TCP</option>
+        </ParamSelect>
       </div>
       <ParamField
         label="超时时间 (秒)"
@@ -1004,7 +1010,7 @@ function WebSpeedTestParamsForm({
         <div className="text-sm font-medium border-b pb-2">
           网页加载渲染时长告警阈值 (ms)
         </div>
-        <div className="grid grid-cols-3 gap-3">
+        <div className="grid gap-3 sm:grid-cols-3">
           <ParamField
             label="阈值 A (警告)"
             value={params.thresholdDurA}
@@ -1029,8 +1035,8 @@ function WebSpeedTestParamsForm({
   }
 
   return (
-    <div className="grid grid-cols-2 gap-3">
-      <div className="col-span-2">
+    <div className="grid gap-4 sm:grid-cols-2">
+      <div className="sm:col-span-2">
         <ParamField
           label="监控网页 URL"
           value={params.url}
@@ -1039,24 +1045,19 @@ function WebSpeedTestParamsForm({
         />
       </div>
       <div>
-        <Label className="text-xs text-muted-foreground">浏览器类型</Label>
-        <Select
+        <ParamSelect
+          label="浏览器类型"
           value={params.browserType ?? "chrome"}
           onValueChange={(value) => set("browserType", value)}
         >
-          <SelectTrigger className="h-8">
-            <SelectValue />
-          </SelectTrigger>
-          <SelectContent>
-            <SelectItem value="chrome">chrome</SelectItem>
-            <SelectItem value="firefox">firefox</SelectItem>
-            <SelectItem value="safari">safari</SelectItem>
-          </SelectContent>
-        </Select>
+          <option value="chrome">chrome</option>
+          <option value="firefox">firefox</option>
+          <option value="safari">safari</option>
+        </ParamSelect>
       </div>
       <div className="flex flex-col justify-end pb-1">
         <div className="flex items-center gap-2">
-          <Checkbox
+          <Switch
             id="wsSslVerify"
             checked={params.sslVerify}
             onCheckedChange={(v) => set("sslVerify", !!v)}
@@ -1086,8 +1087,8 @@ function FileDownloadParamsForm({
 	const set = (k: string, v: any) =>
 		setParams((prev: any) => ({ ...prev, [k]: v }));
 	return (
-		<div className="grid grid-cols-2 gap-3">
-			<div className="col-span-2">
+		<div className="grid gap-4 sm:grid-cols-2">
+			<div className="sm:col-span-2">
 				<ParamField
 					label="下载文件 URL"
 					value={params.url}
@@ -1097,7 +1098,7 @@ function FileDownloadParamsForm({
 			</div>
 			<div className="flex flex-col justify-end pb-1">
 				<div className="flex items-center gap-2">
-					<Checkbox
+					<Switch
 						id="fdSslVerify"
 						checked={params.sslVerify}
 						onCheckedChange={(v) => set("sslVerify", !!v)}
@@ -1127,8 +1128,8 @@ function CertParamsForm({
 	const set = (k: string, v: any) =>
 		setParams((prev: any) => ({ ...prev, [k]: v }));
 	return (
-		<div className="grid grid-cols-2 gap-3">
-			<div className="col-span-2">
+		<div className="grid gap-4 sm:grid-cols-2">
+			<div className="sm:col-span-2">
 				<ParamField
 					label="证书探测 URL"
 					value={params.url}
@@ -1138,7 +1139,7 @@ function CertParamsForm({
 			</div>
 			<div className="flex flex-col justify-end pb-1">
 				<div className="flex items-center gap-2">
-					<Checkbox
+					<Switch
 						id="certSslVerify"
 						checked={params.sslVerify}
 						onCheckedChange={(v) => set("sslVerify", !!v)}
@@ -1169,6 +1170,7 @@ function SqlParamsForm({
 }) {
   const set = (k: string, v: any) =>
     setParams((prev: any) => ({ ...prev, [k]: v }));
+  const passwordField = "passwordRef" in params ? "passwordRef" : "password_ref" in params ? "password_ref" : "password";
 
   if (step === 2) {
     return (
@@ -1176,7 +1178,7 @@ function SqlParamsForm({
         <div className="text-sm font-medium border-b pb-2">
           SQL建立连接耗时阈值 (ms)
         </div>
-        <div className="grid grid-cols-3 gap-3">
+        <div className="grid gap-3 sm:grid-cols-3">
           <ParamField
             label="阈值 A (警告)"
             value={params.thresholdConnectionTimeA}
@@ -1199,7 +1201,7 @@ function SqlParamsForm({
         <div className="text-sm font-medium border-b pb-2 pt-2">
           SQL查询/鉴权执行耗时阈值 (ms)
         </div>
-        <div className="grid grid-cols-3 gap-3">
+        <div className="grid gap-3 sm:grid-cols-3">
           <ParamField
             label="阈值 A (警告)"
             value={params.thresholdQueryTimeA}
@@ -1224,32 +1226,27 @@ function SqlParamsForm({
   }
 
   return (
-    <div className="grid grid-cols-2 gap-3">
-      <div className="col-span-2">
-        <Label className="text-xs text-muted-foreground">数据库类型</Label>
-        <Select
+    <div className="grid gap-4 sm:grid-cols-2">
+      <div className="sm:col-span-2">
+        <ParamSelect
+          label="数据库类型"
           value={params.databaseType ?? "MySQL"}
           onValueChange={(value) => {
             set("databaseType", value);
             const defaultPorts: Record<string, number> = {
               MySQL: 3306,
               PostgreSQL: 5432,
-              ClickHouse: 9000,
+              ClickHouse: params.tls === false ? 9000 : 9440,
             };
-            if (!params.port || [3306, 5432, 9000].includes(params.port)) {
+            if (!params.port || [3306, 5432, 9000, 9440].includes(params.port)) {
               set("port", defaultPorts[value] || 3306);
             }
           }}
         >
-          <SelectTrigger className="h-8 w-[50%]">
-            <SelectValue />
-          </SelectTrigger>
-          <SelectContent>
-            <SelectItem value="MySQL">MySQL</SelectItem>
-            <SelectItem value="PostgreSQL">PostgreSQL</SelectItem>
-            <SelectItem value="ClickHouse">ClickHouse</SelectItem>
-          </SelectContent>
-        </Select>
+          <option value="MySQL">MySQL</option>
+          <option value="PostgreSQL">PostgreSQL</option>
+          <option value="ClickHouse">ClickHouse</option>
+        </ParamSelect>
       </div>
       <ParamField
         label="主机名 (IP/Domain)"
@@ -1263,6 +1260,15 @@ function SqlParamsForm({
         onChange={(v) => set("port", v)}
         type="number"
       />
+      <div className="flex items-center gap-2">
+        <Switch id="sqlTls" checked={params.tls !== false} onCheckedChange={enabled => {
+          set("tls", enabled);
+          if (params.databaseType === "ClickHouse" && [9000, 9440].includes(params.port)) {
+            set("port", enabled ? 9440 : 9000);
+          }
+        }} />
+        <Label htmlFor="sqlTls">使用 TLS 并验证服务器证书</Label>
+      </div>
       <ParamField
         label="数据库 Database 名称"
         value={params.database}
@@ -1274,10 +1280,10 @@ function SqlParamsForm({
         onChange={(v) => set("user", v)}
       />
       <ParamField
-        label="认证密码"
-        type="password"
-        value={params.password}
-        onChange={(v) => set("password", v)}
+        label={passwordField === "password" ? "认证密码" : "密码引用"}
+        type={passwordField === "password" ? "password" : "text"}
+        value={params[passwordField]}
+        onChange={(v) => set(passwordField, v)}
       />
       <ParamField
         label="连接放弃超时 (ms)"
@@ -1285,9 +1291,9 @@ function SqlParamsForm({
         onChange={(v) => set("connectionTimeoutMs", v)}
         type="number"
       />
-      <div className="col-span-2">
+      <div className="sm:col-span-2">
         <ParamField
-          label="测试 SQL 查询 (可选，默认 SELECT 1)"
+          label="测试 SELECT 查询（可选，留空仅检查连接）"
           value={params.query}
           onChange={(v) => set("query", v)}
           placeholder="SELECT 1"
@@ -1320,8 +1326,8 @@ function MtrParamsForm({
   }
 
   return (
-    <div className="grid grid-cols-2 gap-3">
-      <div className="col-span-2">
+    <div className="grid gap-4 sm:grid-cols-2">
+      <div className="sm:col-span-2">
         <ParamField
           label="追踪目标 IP/域名"
           value={params.target}
@@ -1362,6 +1368,11 @@ export function TaskParamsForm({
   setParams: (p: any) => void;
   step?: 1 | 2;
 }) {
+  if (step === 2 && (taskType === "filedownload" || taskType === "cert")) {
+    return <p className="rounded-md border bg-muted/30 p-4 text-sm text-muted-foreground">
+      {taskType === "cert" ? "证书探测" : "文件下载"}任务的阈值可在告警策略中配置。
+    </p>;
+  }
   if (isPluginTaskType(taskType)) {
     return <PluginParamsForm params={params} setParams={setParams} step={step} />;
   }

@@ -1,3 +1,4 @@
+import { runBatch } from "@/lib/batch";
 import { apiDelete, apiPut } from "@/lib/api";
 
 type CatalogKind = "dimensions" | "status-pages";
@@ -8,7 +9,8 @@ export async function bindTaskToTenantCatalog(
   taskId: number,
 ) {
   if (!taskId) return;
-  await Promise.all(selectedIds.map((id) => apiPut(`/tenant/${kind}/${id}/tasks/${taskId}`)));
+  const { failed } = await runBatch(selectedIds, id => apiPut(`/tenant/${kind}/${id}/tasks/${taskId}`));
+  if (failed.length) throw new Error("未更新的关联 ID " + failed.join("、"));
 }
 
 export async function syncTaskTenantCatalog(
@@ -19,11 +21,10 @@ export async function syncTaskTenantCatalog(
 ) {
   if (!taskId || !Array.isArray(items)) return;
   const selected = new Set(nextSelectedIds);
-  await Promise.all(items.map((item) => {
-    const bound = item.taskIds?.includes(taskId) ?? false;
-    const shouldBind = selected.has(item.id);
-    if (bound === shouldBind) return;
-    const path = `/tenant/${kind}/${item.id}/tasks/${taskId}`;
-    return shouldBind ? apiPut(path) : apiDelete(path);
-  }));
+  const changed = items.filter(item => !!item.taskIds?.includes(taskId) !== selected.has(item.id));
+  const { failed } = await runBatch(changed.map(item => item.id), id => {
+    const path = `/tenant/${kind}/${id}/tasks/${taskId}`;
+    return selected.has(id) ? apiPut(path) : apiDelete(path);
+  });
+  if (failed.length) throw new Error("未更新的关联 ID " + failed.join("、"));
 }

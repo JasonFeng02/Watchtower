@@ -35,7 +35,9 @@ NATS_DATA_MIGRATED=0
 NATS_DATA_OWNER=""
 NATS_LOGS_OWNER=""
 NATS_AUTH_CANDIDATE=""
+BOOTSTRAP_PASSWORD_PATH=""
 
+RELEASE_PUBLIC_KEYS="${WATCHTOWER_RELEASE_PUBLIC_KEYS:-e127a3045e668203201597dc0fb2cc1ad7730dce1360913899d251bb1fb4a9f6}"
 VERSION="${WATCHTOWER_VERSION:-latest}"
 RELEASE_TAG=""
 RESOLVED_VERSION=""
@@ -44,7 +46,15 @@ CLICKHOUSE_PASSWORD="${CLICKHOUSE_PASSWORD:-}"
 JWT_SECRET="${JWT_SECRET:-}"
 NATS_AUTH_TOKEN="${NATS_AUTH_TOKEN:-}"
 CLICKHOUSE_DB="${CLICKHOUSE_DB:-wt}"
-SERVER_BASE_URL="${SERVER_BASE_URL:-http://127.0.0.1/api/v1}"
+SERVER_BASE_URL="${SERVER_BASE_URL:-}"
+INSECURE_HTTP=0
+TLS_CERT=""
+TLS_KEY=""
+TLS_RELEASE=0
+TLS_MATERIAL=""
+TLS_DEST=""
+TLS_INSTALLED=0
+NATS_TRANSPORT=nats
 HTTP_BIND_IP="${HTTP_BIND_IP:-0.0.0.0}"
 NATS_BIND_IP="${NATS_BIND_IP:-0.0.0.0}"
 # Compose must read the staged/restored deployment credentials, never inherit
@@ -66,12 +76,15 @@ Usage:
 Options:
   --dir PATH                    Installation directory (default: /data/watchtower)
   --version VERSION             WatchTower version or latest (default: latest)
-  --admin-password PASSWORD     Initial admin password, at least 12 characters
+  --admin-password PASSWORD     Initial admin password, 12 to 72 bytes
   --clickhouse-password VALUE   ClickHouse password
   --jwt-secret VALUE            JWT secret, at least 32 characters
   --nats-token VALUE            NATS server token
   --clickhouse-db NAME          ClickHouse database (default: wt)
   --server-base-url URL         Public API URL ending in /api/v1
+  --tls-cert PATH               PEM certificate chain for the HTTPS frontend
+  --tls-key PATH                Matching PEM private key for the HTTPS frontend
+  --insecure-http               Allow plaintext Web and NATS on a new installation
   --http-bind-ip IP             Frontend bind address (default: 0.0.0.0)
   --nats-bind-ip IP             NATS bind address (default: 0.0.0.0)
   --raw-base-url URL            Fetch release assets from this URL
@@ -108,7 +121,7 @@ read_admin_password() {
   local first second
   [[ "$NON_INTERACTIVE" -eq 0 && -t 0 ]] || die "非交互安装必须通过 ADMIN_INITIAL_PASSWORD 或 --admin-password 提供管理员密码。"
   while true; do
-    read -r -s -p "请输入初始管理员密码（至少 12 位）：" first
+    read -r -s -p "请输入初始管理员密码（12 至 72 字节）：" first
     printf '\n' >&2
     read -r -s -p "请再次输入管理员密码：" second
     printf '\n' >&2
@@ -275,6 +288,9 @@ parse_args() {
       --nats-token) shift; NATS_AUTH_TOKEN="${1:?--nats-token 需要参数}" ;;
       --clickhouse-db) shift; CLICKHOUSE_DB="${1:?--clickhouse-db 需要参数}" ;;
       --server-base-url) shift; SERVER_BASE_URL="${1:?--server-base-url 需要参数}" ;;
+      --insecure-http) INSECURE_HTTP=1 ;;
+      --tls-cert) shift; TLS_CERT="${1:?--tls-cert 需要参数}" ;;
+      --tls-key) shift; TLS_KEY="${1:?--tls-key 需要参数}" ;;
       --http-bind-ip) shift; HTTP_BIND_IP="${1:?--http-bind-ip 需要参数}" ;;
       --nats-bind-ip) shift; NATS_BIND_IP="${1:?--nats-bind-ip 需要参数}" ;;
       --raw-base-url) shift; RAW_BASE_URL_OVERRIDE="${1:?--raw-base-url 需要参数}" ;;
@@ -357,6 +373,28 @@ enable_docker_service() {
   fi
 }
 
+verify_release_checksums() {
+  local dir="$1" key escaped keys
+  command -v openssl >/dev/null || die "验证发布签名需要支持 Ed25519 的 OpenSSL 3。"
+  [[ "$RELEASE_PUBLIC_KEYS" =~ ^[a-fA-F0-9]{64}(,[a-fA-F0-9]{64})*$ ]] || die "缺少可信发布公钥。请使用正式安装脚本或设置独立获取的 WATCHTOWER_RELEASE_PUBLIC_KEYS。"
+  IFS=',' read -r -a keys <<< "$RELEASE_PUBLIC_KEYS"
+  for key in "${keys[@]}"; do
+    # DER SubjectPublicKeyInfo for an Ed25519 raw public key.
+    escaped="$(printf '%s' "302a300506032b6570032100${key}" | sed 's/../\\x&/g')"
+    printf '%b' "$escaped" > "$dir/installer-public.der"
+    if openssl pkeyutl -verify -rawin -pubin -keyform DER -inkey "$dir/installer-public.der" \
+        -in "$dir/SHA256SUMS" -sigfile "$dir/SHA256SUMS.sig" >/dev/null 2>&1; then return 0; fi
+  done
+  die "SHA256SUMS 的 Ed25519 发布签名验证失败。"
+}
+
+release_image() {
+  local service="$1" image
+  image="$(awk -v wanted="$service:" '/^  [a-zA-Z0-9_-]+:$/ {selected=($1==wanted)} selected && /^    image: / {print $2}' "$STAGING_DIR/release/docker-compose.yaml")"
+  [[ "$image" =~ ^[a-zA-Z0-9./:_-]+@sha256:[a-f0-9]{64}$ ]] || die "正式 Compose 缺少已固定的镜像：$service"
+  printf '%s' "$image"
+}
+
 # Never use branch-head templates: every asset must belong to the selected release.
 prepare_release_assets() {
   local asset base expected actual
@@ -365,11 +403,12 @@ prepare_release_assets() {
   trap cleanup_upgrade_files EXIT
   install -d -m 0755 "$STAGING_DIR/release" "$STAGING_DIR/deploy" "$STAGING_DIR/bootstrap"
   base="${RAW_BASE_URL_OVERRIDE:-https://github.com/${GITHUB_REPO}/releases/download/${RELEASE_TAG}}"
-  for asset in SHA256SUMS docker-compose.yaml nats.conf nats-entrypoint.sh "prober-${VERSION}-signed.tar.gz"; do
+  for asset in SHA256SUMS SHA256SUMS.sig docker-compose.yaml nats.conf nats-entrypoint.sh "prober-${VERSION}-signed.tar.gz"; do
     if ! fetch_url "${base%/}/${asset}" "$STAGING_DIR/release/$asset" application/octet-stream "下载正式版本文件 ${asset}"; then
       die "$FETCH_ERROR"
     fi
   done
+  verify_release_checksums "$STAGING_DIR/release"
   for asset in docker-compose.yaml nats.conf nats-entrypoint.sh "prober-${VERSION}-signed.tar.gz"; do
     expected="$(awk -v name="$asset" '$2 == name || $2 == "*" name {print $1}' "$STAGING_DIR/release/SHA256SUMS")"
     [[ "$expected" =~ ^[a-fA-F0-9]{64}$ ]] || die "SHA256SUMS 缺少唯一有效摘要：${asset}"
@@ -410,6 +449,7 @@ set_env_value() {
 }
 
 prepare_values() {
+  local LC_ALL=C
   validate_version "$VERSION"
   if [[ "$MODE" == "install" ]]; then
     JWT_SECRET="${JWT_SECRET:-$(random_hex)}"
@@ -418,7 +458,7 @@ prepare_values() {
     if [[ -z "$ADMIN_PASSWORD" ]]; then
       ADMIN_PASSWORD="$(read_admin_password)"
     fi
-    [[ "${#ADMIN_PASSWORD}" -ge 12 ]] || die "ADMIN_INITIAL_PASSWORD 至少需要 12 个字符。"
+    [[ "${#ADMIN_PASSWORD}" -ge 12 && "${#ADMIN_PASSWORD}" -le 72 && "$ADMIN_PASSWORD" != "Watchtower@123" ]] || die "ADMIN_INITIAL_PASSWORD 需要 12 至 72 字节的非默认密码。"
     [[ "${#JWT_SECRET}" -ge 32 ]] || die "JWT_SECRET 至少需要 32 个字符。"
     [[ -n "$CLICKHOUSE_PASSWORD" ]] || die "CLICKHOUSE_PASSWORD 不能为空。"
     [[ -n "$NATS_AUTH_TOKEN" ]] || die "NATS_AUTH_TOKEN 不能为空。"
@@ -455,50 +495,169 @@ prepare_files() {
     set_env_value HTTP_BIND_IP "$HTTP_BIND_IP"
     set_env_value NATS_BIND_IP "$NATS_BIND_IP"
     set_env_value NATS_CONFIG_FILE "$CONFIG_DIR/deploy/nats.conf"
+    set_env_value TENANT_NOTIFY_KEY "${TENANT_NOTIFY_KEY:-$(random_hex)}"
     set_env_value JWT_SECRET "$JWT_SECRET"
     set_env_value CLICKHOUSE_PASSWORD "$CLICKHOUSE_PASSWORD"
     set_env_value NATS_AUTH_TOKEN "$NATS_AUTH_TOKEN"
-    set_env_value ADMIN_INITIAL_PASSWORD "$ADMIN_PASSWORD"
+    if ! grep -q 'ADMIN_INITIAL_PASSWORD_FILE:' "$STAGING_DIR/docker-compose.yaml"; then
+      # Older release images only accept this value via their environment.
+      set_env_value ADMIN_INITIAL_PASSWORD "$ADMIN_PASSWORD"
+    fi
   fi
   RECOVERED_ENV_FILE="$STAGING_DIR/.env"
   UPGRADE_COMPOSE_FILE="$STAGING_DIR/docker-compose.yaml"
   STAGED_OVERRIDE="$STAGING_DIR/docker-compose.watchtower.yaml"
-  write_managed_override "$STAGED_OVERRIDE" "$STAGING_DIR"
+}
+
+
+# Manage only releases whose verified frontend image expects TLS mounts. Keep
+# the installation CA outside the web and NATS containers.
+prepare_tls() {
+  local authority host san name address component dir
+  if ! grep -q '/etc/nginx/watchtower-tls' "$STAGING_DIR/release/docker-compose.yaml"; then
+    [[ "$MODE" != install || "$INSECURE_HTTP" == 1 ]] || die "所选旧版本不支持默认 HTTPS，请选择支持 TLS 的版本或显式传入 --insecure-http。"
+    return
+  fi
+  TLS_RELEASE=1
+  TLS_DEST="$APP_DIR/tls"
+  if [[ -d "$TLS_DEST" && ! -f "$TLS_DEST/public/ca.crt" ]]; then
+    TLS_DEST="$APP_DIR/tls/watchtower"
+  fi
+  if [[ -e "$TLS_DEST/public/ca.crt" ]]; then
+    TLS_MATERIAL="$TLS_DEST"
+    for name in public/ca.crt web/server.crt web/server.key nats/server.crt nats/server.key nats/tls.conf; do
+      [[ -s "$TLS_MATERIAL/$name" ]] || die "已有 TLS 配置缺少 $name。"
+    done
+    [[ -z "$TLS_CERT" && -z "$TLS_KEY" ]] || die "请在已有安装的 tls/web 中轮换证书和私钥。"
+    if [[ -e "$TLS_MATERIAL/web/plain-http.conf" ]]; then INSECURE_HTTP=1; fi
+    [[ "$INSECURE_HTTP" == 0 || -f "$TLS_MATERIAL/web/plain-http.conf" ]] || die "--insecure-http 仅用于新安装。"
+  else
+    [[ ! -e "$TLS_DEST" && ! -L "$TLS_DEST" ]] || die "无法生成证书：$TLS_DEST 已存在。"
+    TLS_MATERIAL="$STAGING_DIR/tls"
+    install -d -m 0700 "$TLS_MATERIAL" "$STAGING_DIR/issuer"
+    install -d -m 0755 "$TLS_MATERIAL/web" "$TLS_MATERIAL/nats" "$TLS_MATERIAL/public"
+    if [[ -n "$SERVER_BASE_URL" ]]; then
+      [[ "$SERVER_BASE_URL" == https://* || ( "$INSECURE_HTTP" == 1 && "$SERVER_BASE_URL" == http://* ) ]] || die "--server-base-url 必须使用 HTTPS。"
+      authority="${SERVER_BASE_URL#*://}"
+      authority="${authority%%/*}"
+      if [[ "$authority" =~ ^\[([a-fA-F0-9:]+)\](:[0-9]+)?$ ]]; then host="${BASH_REMATCH[1]}"
+      elif [[ "$authority" =~ ^([a-zA-Z0-9.-]+)(:[0-9]+)?$ ]]; then host="${BASH_REMATCH[1]}"
+      else die "--server-base-url 主机名无效。"; fi
+    else
+      host="$(hostname -f 2>/dev/null || hostname)"
+    fi
+    [[ "$host" =~ ^[a-zA-Z0-9.:-]+$ ]] || die "请使用 --server-base-url 指定探针可达的服务器地址。"
+    san="DNS:watchtower-nats,DNS:localhost,IP:127.0.0.1,IP:::1"
+    if [[ "$host" == *:* || "$host" =~ ^[0-9.]+$ ]]; then san+=",IP:$host"; else san+=",DNS:$host"; fi
+    for address in $(hostname -I 2>/dev/null || true); do
+      if [[ "$address" =~ ^[0-9.]+$ || "$address" =~ ^[0-9a-fA-F:]*:[0-9a-fA-F:]*$ ]]; then san+=",IP:$address"; fi
+    done
+    openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -sha256 -days 3650 \
+      -subj '/CN=WatchTower Install CA' -addext 'basicConstraints=critical,CA:TRUE' -addext 'keyUsage=critical,keyCertSign,cRLSign' \
+      -keyout "$STAGING_DIR/issuer/ca.key" -out "$TLS_MATERIAL/public/ca.crt" >/dev/null 2>&1 || die "无法生成安装 CA。"
+    printf '%s\n' 'basicConstraints=critical,CA:FALSE' 'keyUsage=critical,digitalSignature' 'extendedKeyUsage=serverAuth' "subjectAltName=$san" > "$STAGING_DIR/issuer/server.ext"
+    for component in web nats; do
+      dir="$TLS_MATERIAL/$component"
+      if [[ "$component" == web && ( -n "$TLS_CERT" || -n "$TLS_KEY" ) ]]; then
+        [[ -r "$TLS_CERT" && -r "$TLS_KEY" ]] || die "请同时提供可读的 --tls-cert 与 --tls-key。"
+        openssl x509 -in "$TLS_CERT" -pubkey -noout > "$STAGING_DIR/issuer/cert.pub" || die "无法读取 Web 证书。"
+        openssl pkey -in "$TLS_KEY" -passin pass: -pubout > "$STAGING_DIR/issuer/key.pub" || die "无法读取 Web 私钥。"
+        cmp -s "$STAGING_DIR/issuer/cert.pub" "$STAGING_DIR/issuer/key.pub" || die "Web 证书和私钥不匹配。"
+        install -m 0644 "$TLS_CERT" "$dir/server.crt"
+        install -m 0600 "$TLS_KEY" "$dir/server.key"
+      else
+        openssl req -new -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -subj "/CN=$host" \
+          -keyout "$dir/server.key" -out "$STAGING_DIR/issuer/server.csr" >/dev/null 2>&1 || die "无法为 $component 生成证书请求。"
+        openssl x509 -req -in "$STAGING_DIR/issuer/server.csr" -CA "$TLS_MATERIAL/public/ca.crt" \
+          -CAkey "$STAGING_DIR/issuer/ca.key" -CAserial "$STAGING_DIR/issuer/serial" -CAcreateserial \
+          -extfile "$STAGING_DIR/issuer/server.ext" -days 825 -sha256 -out "$dir/server.crt" >/dev/null 2>&1 || die "无法为 $component 签发证书。"
+      fi
+      chmod 0644 "$dir/server.crt"
+      chmod 0600 "$dir/server.key"
+    done
+    chmod 0644 "$TLS_MATERIAL/public/ca.crt"
+    if [[ "$INSECURE_HTTP" == 1 ]]; then
+      printf '%s\n' "set \$watchtower_plain_http 1;" > "$TLS_MATERIAL/web/plain-http.conf"
+      printf '%s\n' '# --insecure-http' > "$TLS_MATERIAL/nats/tls.conf"
+    else
+      cat > "$TLS_MATERIAL/nats/tls.conf" <<'EOF'
+tls {
+  cert_file: /etc/nats/watchtower-tls/server.crt
+  key_file: /etc/nats/watchtower-tls/server.key
+  min_version: "1.2"
+}
+EOF
+    fi
+    chmod 0644 "$TLS_MATERIAL/nats/tls.conf"
+    [[ ! -f "$TLS_MATERIAL/web/plain-http.conf" ]] || chmod 0644 "$TLS_MATERIAL/web/plain-http.conf"
+    install -d -m 0700 "$TLS_MATERIAL/issuer"
+    install -m 0600 "$STAGING_DIR/issuer/ca.key" "$TLS_MATERIAL/issuer/ca.key"
+    chown 101:101 "$TLS_MATERIAL/web/server.key"
+    chown 10001:10001 "$TLS_MATERIAL/nats/server.key"
+  fi
+  if grep -q 'include ./watchtower-tls/tls.conf' "$STAGING_DIR/deploy/nats.conf"; then
+    if [[ "$INSECURE_HTTP" != 1 ]]; then NATS_TRANSPORT=tls; fi
+  elif [[ "$MODE" == install ]]; then
+    die "版本的 NATS 配置缺少 TLS include。"
+  fi
+  if [[ "$MODE" == install ]]; then
+    set_env_value NATS_SCHEME "$NATS_TRANSPORT"
+    if [[ "$NATS_TRANSPORT" == tls ]]; then
+      set_env_value WATCHTOWER_NATS_CA_FILE /app/tls/ca.crt
+    else
+      set_env_value WATCHTOWER_NATS_CA_FILE ""
+    fi
+  fi
 }
 
 # The original Compose remains customer-owned. Merge by container target to add only
 # required runtime paths and migrate the two official application images.
 write_managed_override() {
   local output="$1" files="$2" quoted_app quoted_files
-  local monitor_mount="" monitor_service="" monitor_volume=""
+  local monitor_mount="" monitor_service="" monitor_volume="" tls_server_mount="" tls_fe="" tls_nats_mount="" tls_server_env=""
   quoted_app="${APP_DIR//\'/\'\'}"
   quoted_files="${files//\'/\'\'}"
-  # Add the collector from the verified release to older project files. When
-  # already defined, pin only its image so Compose won't merge its arrays twice.
-  if grep -q '^  watchtower-container-monitor:$' "$STAGING_DIR/release/docker-compose.yaml"; then
-    monitor_mount='      - monitor-socket:/run/watchtower-monitor:ro'
-    monitor_volume=$'volumes:\n  monitor-socket:'
-    if grep -Eq '^[[:space:]]+watchtower-container-monitor:[[:space:]]*$' "$files/docker-compose.yaml"; then
-      monitor_service="  watchtower-container-monitor:
-    image: harbor.fung.tel/watchtower-public/watchtower-server:${VERSION}"
-    else
-      monitor_service="$(awk '/^  watchtower-container-monitor:$/ { found=1; print; next }
-        found && /^[^ ]|^  [^ ]/ { exit }
-        found { print }' "$STAGING_DIR/release/docker-compose.yaml")"
+  if grep -q '^  watchtower-docker-proxy:$' "$STAGING_DIR/release/docker-compose.yaml"; then
+    monitor_mount='      - monitor-run:/run/watchtower-monitor:ro'
+    monitor_volume=$'volumes:\n  monitor-run:\n  docker-proxy-run:'
+    # Replace legacy collector volumes as a group, including any old engine socket.
+    monitor_service="$(awk '/^  watchtower-(docker-proxy|container-monitor):$/ { selected=1; print $0 " !override"; next }
+      /^[^ ]|^  [^ ]/ { selected=0 }
+      selected { print }' "$STAGING_DIR/release/docker-compose.yaml")"
+  fi
+  if [[ "$TLS_RELEASE" == 1 ]]; then
+    local tls_dir="${TLS_MATERIAL//\'/\'\'}"
+    tls_server_mount="      - '${tls_dir}/public:/app/tls:ro'"
+    tls_nats_mount="      - '${tls_dir}/nats:/etc/nats/watchtower-tls:ro'"
+    tls_fe="    ports:
+      - \"\${HTTP_BIND_IP:-0.0.0.0}:443:443\"
+    volumes:
+      - '${tls_dir}/web:/etc/nginx/watchtower-tls:ro'"
+    if [[ "$NATS_TRANSPORT" == tls ]]; then
+      tls_server_env="      NATS_CA_FILE: /app/tls/ca.crt"
+    elif [[ "$MODE" == install || -f "$TLS_MATERIAL/web/plain-http.conf" ]]; then
+      tls_server_env='      NATS_CA_FILE: ""'
     fi
   fi
+  local server_image frontend_image nats_image clickhouse_image
+  server_image="$(release_image watchtower-server)"
+  frontend_image="$(release_image watchtower-fe)"
+  nats_image="$(release_image watchtower-nats)"
+  clickhouse_image="$(release_image watchtower-clickhouse)"
   cat > "$output" <<EOF
 services:
   watchtower-server:
-    image: harbor.fung.tel/watchtower-public/watchtower-server:${VERSION}
+    image: ${server_image}
     environment:
       PROBER_BOOTSTRAP_ARCHIVE: /app/bootstrap/prober-signed.tar.gz
       NATS_AUTH_OUTPUT: /app/nats-auth/authorization.conf
-      NATS_URL: nats://watchtower-server:\${NATS_AUTH_TOKEN:?Missing NATS_AUTH_TOKEN}@watchtower-nats:4222
+      NATS_URL: ${NATS_TRANSPORT}://watchtower-server:\${NATS_AUTH_TOKEN:?Missing NATS_AUTH_TOKEN}@watchtower-nats:4222
+${tls_server_env}
       NATS_PROBE_AUTH: "1"
       NATS_REQUIRE_PROBE_SUBJECTS: "1"
     volumes:
 ${monitor_mount}
+${tls_server_mount}
       - type: bind
         source: '${quoted_app}/nats-auth'
         target: /app/nats-auth
@@ -508,14 +667,19 @@ ${monitor_mount}
         read_only: true
 ${monitor_service}
   watchtower-fe:
-    image: harbor.fung.tel/watchtower-public/watchtower-fe:${VERSION}
+    image: ${frontend_image}
+${tls_fe}
+  watchtower-clickhouse:
+    image: ${clickhouse_image}
   watchtower-nats:
+    image: ${nats_image}
     user: '10001:10001'
     environment:
       NATS_AUTH_TOKEN: \${NATS_AUTH_TOKEN:?Missing NATS_AUTH_TOKEN}
     entrypoint: ['/bin/sh', '/usr/local/bin/nats-entrypoint.sh']
     command: ['nats-server', '--config', '/etc/nats/nats.conf']
     volumes:
+${tls_nats_mount}
       - type: bind
         source: '${quoted_files}/deploy/nats.conf'
         target: /etc/nats/nats.conf
@@ -588,6 +752,7 @@ compose() {
 }
 
 cleanup_upgrade_files() {
+  [[ -z "$BOOTSTRAP_PASSWORD_PATH" ]] || rm -f -- "$BOOTSTRAP_PASSWORD_PATH"
   [[ -z "$NATS_AUTH_CANDIDATE" ]] || rm -f "$NATS_AUTH_CANDIDATE"
   [[ "$DEPLOYMENT_COMMITTED" == 0 ]] || rollback_deployment
   [[ "$NATS_DATA_MIGRATED" == 0 ]] || restore_nats_data_ownership
@@ -934,7 +1099,7 @@ migrate_nats_data_ownership() {
   # Resolve the real Compose mounts, including customer bind paths/named volumes.
   # Emit metadata before changing anything so rollback can restore the old uid.
   # shellcheck disable=SC2016
-  record="$(compose run --rm --no-deps -T --user 0 --entrypoint /bin/sh watchtower-nats -ec '
+  record="$(compose run --rm --no-deps -T --user 0 --cap-add CHOWN --cap-add DAC_OVERRIDE --entrypoint /bin/sh watchtower-nats -ec '
     printf "data|%s\n" "$(stat -c %u:%g /data)"
     if [ -d /logs ]; then printf "logs|%s\n" "$(stat -c %u:%g /logs)"; fi
     chown -R 10001:10001 /data
@@ -1005,7 +1170,7 @@ commit_nats_authorization() {
 restore_nats_data_ownership() {
   [[ "$NATS_DATA_MIGRATED" == 1 ]] || return 0
   # shellcheck disable=SC2016
-  compose run --rm --no-deps -T --user 0 --entrypoint /bin/sh watchtower-nats -ec '
+  compose run --rm --no-deps -T --user 0 --cap-add CHOWN --cap-add DAC_OVERRIDE --entrypoint /bin/sh watchtower-nats -ec '
     [ -z "$1" ] || chown -R "$1" /data
     if [ -n "$2" ] && [ -d /logs ]; then chown -R "$2" /logs; fi
   ' -- "$NATS_DATA_OWNER" "$NATS_LOGS_OWNER" >/dev/null 2>&1 || warn "NATS 旧数据权限恢复失败，请检查数据卷。"
@@ -1024,6 +1189,11 @@ commit_deployment() {
     fi
   done
   DEPLOYMENT_COMMITTED=1
+  if [[ "$TLS_MATERIAL" == "$STAGING_DIR/tls" ]]; then
+    mv "$TLS_MATERIAL" "$TLS_DEST"
+    TLS_MATERIAL="$TLS_DEST"
+    TLS_INSTALLED=1
+  fi
   install -d -m 0755 "$CONFIG_DIR/deploy" "$CONFIG_DIR/bootstrap"
   install -m 0644 "$STAGING_DIR/docker-compose.yaml" "$CONFIG_DIR/docker-compose.yaml"
   install -m 0600 "$STAGING_DIR/.env" "$CONFIG_DIR/.env"
@@ -1046,7 +1216,7 @@ rollback_deployment() {
   else
     # A pre-monitor version will not refer to this service after restoration.
     # Earlier releases that include it will recreate their own collector on up.
-    compose rm -s -f watchtower-container-monitor >/dev/null 2>&1 || true
+    compose rm -s -f watchtower-container-monitor watchtower-docker-proxy >/dev/null 2>&1 || true
   fi
   for relative in docker-compose.yaml .env docker-compose.watchtower.yaml deploy/nats.conf deploy/nats-entrypoint.sh bootstrap/prober-signed.tar.gz; do
     rm -f "$CONFIG_DIR/$relative"
@@ -1054,6 +1224,10 @@ rollback_deployment() {
       cp -a "$STAGING_DIR/backup/$relative" "$CONFIG_DIR/$relative"
     fi
   done
+  if [[ "$TLS_INSTALLED" == 1 ]]; then
+    mv "$TLS_DEST" "$STAGING_DIR/tls.rollback"
+    TLS_INSTALLED=0
+  fi
   DEPLOYMENT_COMMITTED=0
   RECOVERED_ENV_FILE=""
   UPGRADE_COMPOSE_FILE=""
@@ -1095,6 +1269,8 @@ main() {
   find_original_nats_configuration
   prepare_files
   prepare_nats_configuration
+  prepare_tls
+  write_managed_override "$STAGED_OVERRIDE" "$STAGING_DIR"
   # Keep the original project identity while candidate files live in staging.
   if [[ -z "${COMPOSE_PROJECT_NAME:-}" ]]; then
     COMPOSE_PROJECT_NAME="$(basename "$CONFIG_DIR" | tr '[:upper:]' '[:lower:]' | tr -cd 'a-z0-9_-')"
@@ -1111,6 +1287,13 @@ main() {
   check_nats_configuration
   commit_deployment
   commit_nats_authorization
+  if [[ "$MODE" == install ]] && grep -q 'ADMIN_INITIAL_PASSWORD_FILE:' "$CONFIG_DIR/docker-compose.yaml"; then
+    local bootstrap_path="$APP_DIR/server/data/.bootstrap-admin-password"
+    (umask 077; set -o noclobber; printf '%s' "$ADMIN_PASSWORD" > "$bootstrap_path") || die "无法创建初始管理员凭据文件"
+    BOOTSTRAP_PASSWORD_PATH="$bootstrap_path"
+    chown 10001:10001 "$bootstrap_path"
+    unset ADMIN_PASSWORD
+  fi
   if ! compose up -d || ! wait_ready; then
     rollback_deployment
     die "WatchTower 未能通过 /healthz/ready，请检查容器日志。"
@@ -1119,7 +1302,11 @@ main() {
   NATS_DATA_MIGRATED=0
   compose ps
   info "WatchTower ${VERSION} ${MODE} completed: ${CONFIG_DIR}"
-  info "访问 http://<服务器IP>，在 WebUI 中配置对外地址和探针消息地址。"
+  if [[ "$TLS_RELEASE" == 1 && "$INSECURE_HTTP" == 0 ]]; then
+    info "使用 HTTPS 访问平台。安装 CA 证书位于 ${TLS_DEST}/public/ca.crt，探针消息地址在系统设置中配置。"
+  else
+    info "请按当前部署的对外地址访问 WebUI。"
+  fi
   if [[ "$MODE" == install ]]; then
     info "管理员用户名：admin"
     info "管理员密码为安装时输入的密码，请妥善保管。"

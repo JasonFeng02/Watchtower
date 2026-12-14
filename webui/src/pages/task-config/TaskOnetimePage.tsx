@@ -1,4 +1,7 @@
-import { useEffect, useMemo, useState } from "react";
+import { getTaskParams } from "@/lib/data-utils";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { runBatch } from "@/lib/batch";
+import { queryKeys } from "@/lib/queryKeys";
 import { useTranslation } from "react-i18next";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import {
@@ -8,14 +11,11 @@ import {
   Activity,
   Globe,
   Monitor,
-  Bug,
+  Copy,
   Zap,
   Network,
-  Link,
-  Edit,
   Trash2,
   BookOpen,
-  Send,
   History,
   HardDrive,
   FileText,
@@ -84,6 +84,7 @@ import { toast } from "sonner";
 import { useNavigate } from "@tanstack/react-router";
 import {
   defaultParams,
+  initialTaskParams,
   TaskParamsForm,
   validateTaskParams,
   normalizeTaskParams,
@@ -95,8 +96,17 @@ import {
 } from "@/lib/taskType";
 import { TablePagination } from "@/components/common/TablePagination";
 import { useTablePagination } from "@/hooks/use-table-pagination";
+import { useDispatchResults, type DispatchRun } from "@/hooks/use-dispatch-results";
 import { useWorkspaceTasks } from "@/hooks/use-workspace-tasks";
 import { TenantFilter } from "@/components/TenantFilter";
+import { DelegatedTaskCopyDialog } from "@/pages/tenant/CreateTaskDialog";
+import {
+  OneTimeStatusPageNotice,
+  TaskFormFooter,
+  TaskFormSection,
+  TaskFormSteps,
+  type TaskFormStep,
+} from "@/components/task/TaskFormSteps";
 
 const LOG_ROUTE_BY_TASK_TYPE: Record<string, string> = {
   ping: "/logs/ping",
@@ -110,19 +120,7 @@ const LOG_ROUTE_BY_TASK_TYPE: Record<string, string> = {
   mtr: "/logs/mtr",
 };
 
-function getTaskParams(task: any): Record<string, any> {
-  const raw = task?.params;
-  if (!raw) return {};
-  if (typeof raw === "string") {
-    try {
-      return JSON.parse(raw);
-    } catch {
-      return {};
-    }
-  }
-  if (typeof raw === "object") return raw;
-  return {};
-}
+
 
 function getTaskAddress(task: any): string {
   const params = getTaskParams(task);
@@ -166,10 +164,6 @@ function getTaskAddress(task: any): string {
   );
 }
 
-function defaultParamsForTaskType(taskType: string) {
-  return { ...(defaultParams[taskType] || {}) };
-}
-
 export function TaskOnetimePage() {
   const { t } = useTranslation();
   const navigate = useNavigate();
@@ -188,9 +182,10 @@ export function TaskOnetimePage() {
   const [batchDeleteOpen, setBatchDeleteOpen] = useState(false);
 
   // Modals state
-  const [isNewModalOpen, setIsNewModalOpen] = useState(false);
-  const [step, setStep] = useState<1 | 2>(1);
-  const [editTaskId, setEditTaskId] = useState<number | null>(null);
+  const [formMode, setFormMode] = useState<"new" | "edit" | "copy" | null>(null);
+  const [step, setStep] = useState<TaskFormStep>(1);
+  const [sourceTaskId, setSourceTaskId] = useState<number | null>(null);
+  const [delegatedCopy, setDelegatedCopy] = useState<{ tenantId: number; taskId: number } | null>(null);
   const [validationErrors, setValidationErrors] = useState<string[]>([]);
   const [probeModalTaskId, setProbeModalTaskId] = useState<number | null>(null);
   const [dimensionModalTaskId, setDimensionModalTaskId] = useState<
@@ -211,16 +206,12 @@ export function TaskOnetimePage() {
     enabled: true,
   });
   const [formParams, setFormParams] = useState<any>(defaultParams.ping);
-  const [formDimensionIds, setFormDimensionIds] = useState<number[]>([]);
-  const [submitIntent] = useState(createIdempotentSubmit);
-  const [dispatchIntent] = useState(createIdempotentSubmit);
-
-  // Probe Selection State
-  const [selectedProbes, setSelectedProbes] = useState<number[]>([]);
-  const [probeSearch, setProbeSearch] = useState("");
+  const [dimensionSelection, setDimensionSelection] = useState<number[] | null>(null);
+  const [submitIntent, setSubmitIntent] = useState(createIdempotentSubmit);
+  const dispatchIntent = useRef(createIdempotentSubmit());
 
   // Dispatch live results state
-  const [dispatchKey, setDispatchKey] = useState<string | null>(null);
+  const [run, setRun] = useState<DispatchRun | null>(null);
 
   // Data Fetching
   const {
@@ -229,20 +220,17 @@ export function TaskOnetimePage() {
     refetch,
   } = useWorkspaceTasks(isTenant, tenantId);
 
-  const { data: probes } = useQuery({
-    queryKey: ["probes", "admin"],
-    queryFn: () => apiGet("/prober"),
-    enabled: !isTenant,
-  });
-  const { data: dimensions = [] } = useQuery({
+  const dimensionsQuery = useQuery({
     queryKey: ["dimensions", isTenant ? "tenant" : "admin"],
     queryFn: () => apiGet(isTenant ? "/tenant/dimensions" : "/dimensions"),
   });
-  const { data: adminTaskDimensions = [] } = useQuery({
+  const adminTaskDimensionsQuery = useQuery({
     queryKey: ["task-dimensions"],
     queryFn: () => apiGet("/relation/task-dimension"),
     enabled: !isTenant,
   });
+  const dimensions = dimensionsQuery.data;
+  const adminTaskDimensions = adminTaskDimensionsQuery.data;
   const taskDimensions = useMemo(() => {
     if (!isTenant) return adminTaskDimensions;
     return (Array.isArray(dimensions) ? dimensions : []).flatMap((dim: any) =>
@@ -252,14 +240,18 @@ export function TaskOnetimePage() {
       })),
     );
   }, [adminTaskDimensions, dimensions, isTenant]);
+  const relationsQuery = isTenant ? dimensionsQuery : adminTaskDimensionsQuery;
+  const formDimensionIds: number[] = dimensionSelection ?? (taskDimensions || [])
+    .filter((relation: any) => relation.taskId === sourceTaskId)
+    .map((relation: any) => relation.dimensionId);
   const { data: securityPolicies } = useQuery({
-    queryKey: ["security-policies"],
+    queryKey: queryKeys.sys.securityPolicy(),
     queryFn: () => apiGet("/security/policies"),
     enabled: !isTenant,
     staleTime: 60_000,
   });
   const { data: tenantOptions } = useQuery({
-    queryKey: ["tenant", "task-options"],
+    queryKey: queryKeys.taskOptions.scope("tenant"),
     queryFn: () => apiGet<TenantTaskOptions>("/tenant/task-options"),
     enabled: isTenant,
   });
@@ -270,26 +262,13 @@ export function TaskOnetimePage() {
     return all.filter((item) => allowed.has(normalizeTaskType(item.value)));
   }, [isTenant, securityPolicies, tenantOptions]);
 
-  const { data: liveResults } = useQuery({
-    queryKey: ["onetime-results", dispatchKey],
-    queryFn: () => apiGet(`/tasks/onetime/results/${dispatchKey}`),
-    enabled: !isTenant && !!dispatchKey,
-    refetchInterval: (query) => {
-      const data = query.state.data as any[];
-      if (
-        data &&
-        Array.isArray(data) &&
-        dispatchConfirmTaskId &&
-        data.length >=
-          (probes?.filter((p: any) =>
-            p.taskIds?.includes(dispatchConfirmTaskId),
-          )?.length || 0)
-      ) {
-        return false;
-      }
-      return 2000;
-    },
-  });
+  const quotaFull = isTenant && !!tenantOptions && tenantOptions.usedTasks >= tenantOptions.limits.maxTasks;
+  const creationDisabled = isTenant && (!tenantOptions || quotaFull);
+
+  const dispatchTask = rawTasks?.find(task => task.id === dispatchConfirmTaskId);
+  const dispatchProbeIds: number[] = dispatchTask?.probeIds ?? [];
+  const results = useDispatchResults(dispatchConfirmTaskId === null ? null : run);
+  const rowsByProbe = new Map(results.data?.map(row => [row.probeId, row]));
 
   // Filter Tasks
   const displayTasks = useMemo(() => {
@@ -398,27 +377,38 @@ export function TaskOnetimePage() {
   // Mutations
   const createMutation = useMutation({
     mutationFn: async (data: any) => {
-      if (!isTenant) return apiPost("/tasks", data);
+      if (!isTenant) {
+        await apiPost("/tasks", data);
+        return;
+      }
       const { dimensionIds = [], ...payload } = data;
       const created = await submitIntent("/tenant/tasks", payload);
       const taskId = Number(created?.id);
       if (taskId > 0) {
-        await bindTaskToTenantCatalog("dimensions", dimensionIds, taskId);
+        try {
+          await bindTaskToTenantCatalog("dimensions", dimensionIds, taskId);
+        } catch (error) {
+          return { taskId, message: error instanceof Error ? error.message : "绑定维度失败" };
+        }
       }
-      return created;
     },
-    onSuccess: () => {
-      toast.success(isTenant ? "单次任务已创建" : "Task created");
-      setIsNewModalOpen(false);
+    onSuccess: (bindingError) => {
+      setFormMode(null);
       queryClient.invalidateQueries({ queryKey: ["tasks"] });
       queryClient.invalidateQueries({ queryKey: ["task-dimensions"] });
       queryClient.invalidateQueries({ queryKey: ["dimensions"] });
-      if (isTenant) queryClient.invalidateQueries({ queryKey: ["tenant", "task-options"] });
+      if (isTenant) queryClient.invalidateQueries({ queryKey: queryKeys.taskOptions.scope("tenant") });
+      if (bindingError) {
+        toast.warning(`任务 #${bindingError.taskId} 已创建，请重新确认维度关联。${bindingError.message}`);
+        setDimensionModalTaskId(bindingError.taskId);
+      } else {
+        toast.success("单次任务已创建");
+      }
     },
     onError: (err: any) => {
       if (isTenant) {
         queryClient.invalidateQueries({ queryKey: ["tasks"] });
-        queryClient.invalidateQueries({ queryKey: ["tenant", "task-options"] });
+        queryClient.invalidateQueries({ queryKey: queryKeys.taskOptions.scope("tenant") });
       }
       toast.error(`Failed: ${err.message}`);
     },
@@ -443,15 +433,14 @@ export function TaskOnetimePage() {
       }
       return updated;
     },
-    onSuccess: () => {
+    onSuccess: (_updated, changes) => {
       toast.success("Task updated");
-      setIsNewModalOpen(false);
-      setEditTaskId(null);
+      if (Array.isArray(changes.dimensionIds)) setFormMode(null);
       queryClient.invalidateQueries({ queryKey: ["tasks"] });
       queryClient.invalidateQueries({ queryKey: ["task-dimensions"] });
       queryClient.invalidateQueries({ queryKey: ["dimensions"] });
       if (isTenant) {
-        queryClient.invalidateQueries({ queryKey: ["tenant", "task-options"] });
+        queryClient.invalidateQueries({ queryKey: queryKeys.taskOptions.scope("tenant") });
       }
     },
     onError: (err: any) => toast.error(`Failed: ${err.message}`),
@@ -467,7 +456,7 @@ export function TaskOnetimePage() {
       queryClient.invalidateQueries({ queryKey: ["dimensions"] });
       if (isTenant) {
         queryClient.invalidateQueries({ queryKey: ["status-pages"] });
-        queryClient.invalidateQueries({ queryKey: ["tenant", "task-options"] });
+        queryClient.invalidateQueries({ queryKey: queryKeys.taskOptions.scope("tenant") });
       }
       setDeleteTaskTarget(null);
       setSelectedTaskIds((prev) => prev.filter((taskId) => taskId !== id));
@@ -476,190 +465,119 @@ export function TaskOnetimePage() {
   });
 
   const batchDeleteMutation = useMutation({
-    mutationFn: (ids: number[]) =>
-      Promise.all(
-        ids.map((id) =>
-          apiDelete(isTenant ? `/tenant/tasks/${id}` : `/tasks/${id}`),
-        ),
-      ),
-    onSuccess: (_res, ids) => {
-      toast.success(`已删除 ${ids.length} 个任务`);
+    mutationFn: (ids: number[]) => runBatch(ids, id => apiDelete(isTenant ? `/tenant/tasks/${id}` : `/tasks/${id}`)),
+    onSuccess: ({ succeeded, failed }) => {
       queryClient.invalidateQueries({ queryKey: ["tasks"] });
       queryClient.invalidateQueries({ queryKey: ["task-dimensions"] });
       queryClient.invalidateQueries({ queryKey: ["dimensions"] });
       if (isTenant) {
         queryClient.invalidateQueries({ queryKey: ["status-pages"] });
-        queryClient.invalidateQueries({ queryKey: ["tenant", "task-options"] });
+        queryClient.invalidateQueries({ queryKey: queryKeys.taskOptions.scope("tenant") });
       }
-      setBatchDeleteOpen(false);
-      setSelectedTaskIds((prev) => prev.filter((id) => !ids.includes(id)));
+      setSelectedTaskIds(failed);
+      setBatchDeleteOpen(failed.length > 0);
+      if (failed.length) toast.error(`已删除 ${succeeded.length} 个任务，失败 ${failed.length} 个（ID ${failed.join("、")}）`);
+      else toast.success(`已删除 ${succeeded.length} 个任务`);
     },
     onError: (err: any) => toast.error(`批量删除失败: ${err.message}`),
-  });
-
-  const { data: probeTasks = [] } = useQuery({
-    queryKey: ["probe-tasks"],
-    queryFn: () => apiGet("/relation/prober-task"),
-    enabled: !isTenant,
   });
 
   const dispatchMutation = useMutation({
     mutationFn: (data: any) =>
       isTenant
-        ? dispatchIntent(`/tenant/tasks/${data.taskId}/dispatch`, {
+        ? dispatchIntent.current(`/tenant/tasks/${data.taskId}/dispatch`, {
             probeIds: [...(data.probeIds || [])].sort((a: number, b: number) => a - b),
           })
         : apiPost(`/tasks/onetime/dispatch`, data),
-    onSuccess: (resp: any) => {
-      toast.success(isTenant ? "已提交下发" : "任务已下发");
+    onSuccess: (resp, request) => {
+      queryClient.invalidateQueries({ queryKey: ["onetime-dispatches"] });
       if (isTenant) {
+        toast.success("已提交下发");
         queryClient.invalidateQueries({ queryKey: ["tasks"] });
+        setDispatchConfirmTaskId(null);
       } else {
-        setDispatchKey(resp?.dispatchKey || null);
+        toast.success("已提交下发");
+        setRun({ key: resp.dispatchKey, probeIds: request.probeIds });
       }
-      setDispatchConfirmTaskId(null);
     },
     onError: (err: any) => toast.error(`下发失败: ${err.message}`),
   });
 
   // Handlers
-  const handleOpenNew = () => {
-    const tt = availableTaskTypes[0]?.value || "ping";
-    setFormData({ name: "", desc: "", taskType: tt, enabled: true });
-    setFormParams(defaultParamsForTaskType(tt));
-    setFormDimensionIds([]);
-    setStep(1);
+  const openForm = (mode: "new" | "edit" | "copy", task?: any) => {
+    if (mode === "copy" && !isTenant && Number(task.tenantId) > 0) {
+      setDelegatedCopy({ tenantId: task.tenantId, taskId: task.id });
+      return;
+    }
+    const taskType = task ? normalizeTaskType(task.taskType) : availableTaskTypes[0]?.value || "ping";
+    setFormData({
+      name: mode === "copy" ? `${task.name}（副本）` : task?.name || "",
+      desc: task?.desc || "",
+      taskType,
+      enabled: task?.enabled ?? true,
+    });
+    setFormParams(initialTaskParams(taskType, task ? getTaskParams(task) : undefined));
+    setSourceTaskId(task?.id ?? null);
+    setDimensionSelection(null);
+    setSubmitIntent(() => createIdempotentSubmit());
     setValidationErrors([]);
-    setIsNewModalOpen(true);
+    setStep(1);
+    setFormMode(mode);
   };
 
-  const handleOpenEdit = (taskId: number) => {
-    const task = rawTasks?.find((t: any) => t.id === taskId);
-    if (!task) return;
-    const taskType = normalizeTaskType(task?.taskType);
-    setFormData({
-      name: task.name,
-      desc: task.desc,
-      taskType,
-      enabled: task.enabled,
-    });
-    const existingParams =
-      typeof task.params === "string"
-        ? JSON.parse(task.params || "{}")
-        : task.params || {};
-    setFormParams({ ...defaultParamsForTaskType(taskType), ...existingParams });
-    const dimIds = (Array.isArray(taskDimensions) ? taskDimensions : [])
-      .filter((rel: any) => rel.taskId === taskId)
-      .map((rel: any) => Number(rel.dimensionId))
-      .filter((id: number) => Number.isFinite(id));
-    setFormDimensionIds(dimIds);
-    setStep(1);
-    setValidationErrors([]);
-    setIsNewModalOpen(true); // Wait, edit uses editTaskId !== null to open dialog but to be safe we'll use same state or just setEditTaskId
-    setEditTaskId(taskId);
+  const validateBasics = () => {
+    const issues = validateTaskParams(formData.taskType, formParams);
+    if (!formData.name.trim()) issues.push("请输入任务名称");
+    if (formMode !== "edit") {
+      if (quotaFull) issues.push("本租户任务名额已用完");
+      if (!availableTaskTypes.some(type => type.value === formData.taskType)) {
+        issues.push("请选择可用的任务类型");
+      }
+    }
+    setValidationErrors(issues);
+    if (issues.length) setStep(1);
+    return issues.length === 0;
   };
 
   const handleNextStep = () => {
-    const errs: string[] = [];
-    if (!formData.name) errs.push("请输入任务名称");
-    if (
-      !editTaskId &&
-      isTenant &&
-      tenantOptions &&
-      tenantOptions.usedTasks >= tenantOptions.limits.maxTasks
-    ) {
-      errs.push("本租户任务名额已用完");
-    }
-
-    const paramErrs = validateTaskParams(formData.taskType, formParams);
-    errs.push(...paramErrs);
-
-    if (errs.length > 0) {
-      setValidationErrors(errs);
-      return;
-    }
-    setStep(2);
+    if (step === 1 && validateBasics()) setStep(2);
+    if (step === 2) setStep(3);
   };
 
-  const handlePrevStep = () => setStep(1);
-
   const handleSubmitForm = () => {
-    const errs = validateTaskParams(formData.taskType, formParams);
-    if (errs.length > 0) {
-      setValidationErrors(errs);
-      return;
-    }
-
-    if (isTenant) {
-      const payload = {
-        name: String(formData.name || "").trim(),
-        desc: String(formData.desc || "").trim(),
-        taskType: formData.taskType,
-        mode: "OneTime",
-        cron: "",
-        enabled: formData.enabled,
-        params: normalizeTaskParams(formData.taskType, formParams),
-        dimensionIds: formDimensionIds,
-      };
-      if (editTaskId) {
-        const { taskType: _tt, mode: _m, cron: _c, ...updatePayload } = payload;
-        updateMutation.mutate({ id: editTaskId, ...updatePayload });
-      } else {
-        createMutation.mutate(payload);
-      }
-      return;
-    }
-
+    if (!validateBasics()) return;
     const payload = {
-      ...formData,
-      mode: "OneTime",
+      name: formData.name.trim(),
+      desc: formData.desc.trim(),
+      enabled: formData.enabled,
       params: normalizeTaskParams(formData.taskType, formParams),
       dimensionIds: formDimensionIds,
     };
-    if (editTaskId) {
-      updateMutation.mutate({ id: editTaskId, ...payload });
+    if (formMode === "edit") {
+      updateMutation.mutate({ id: sourceTaskId, ...payload });
     } else {
-      createMutation.mutate(payload);
+      createMutation.mutate({ ...payload, taskType: formData.taskType, mode: "OneTime", cron: "" });
     }
   };
 
-  // bindMutation and handleOpenProbeSelect removed - now using ProbeSelectModal shared component
+  const savingForm = createMutation.isPending || updateMutation.isPending;
+  const closeForm = () => {
+    if (!savingForm) setFormMode(null);
+  };
 
   const handleOpenDispatchConfirm = (taskId: number) => {
+    dispatchIntent.current = createIdempotentSubmit();
     setDispatchConfirmTaskId(taskId);
-    setDispatchKey(null);
+    setRun(null);
   };
 
   const handleDispatchAction = () => {
     if (!dispatchConfirmTaskId) return;
-    if (isTenant) {
-      const targetTask = rawTasks?.find((t: any) => t.id === dispatchConfirmTaskId);
-      const targetProbes = Array.isArray(targetTask?.probeIds)
-        ? targetTask.probeIds
-        : [];
-      if (targetProbes.length === 0) {
-        toast.error("请先为该任务关联探针");
-        return;
-      }
-      dispatchMutation.mutate({
-        taskId: dispatchConfirmTaskId,
-        probeIds: targetProbes,
-      });
+    if (!dispatchProbeIds.length) {
+      toast.error("请先为该任务关联探针");
       return;
     }
-    // For dispatch, we need to send the targeted probes. Let's send all probes bound to this task.
-    const targetProbes =
-      probes
-        ?.filter((p: any) => p.taskIds?.includes(dispatchConfirmTaskId))
-        .map((p: any) => p.id) || [];
-    if (targetProbes.length === 0) {
-      toast.error("No probes bound to this task");
-      return;
-    }
-    dispatchMutation.mutate({
-      taskId: dispatchConfirmTaskId,
-      probeIds: targetProbes,
-    });
+    dispatchMutation.mutate({ taskId: dispatchConfirmTaskId, probeIds: dispatchProbeIds });
   };
 
   const handleNavigateToLogs = (taskType: string, taskId: number) => {
@@ -854,12 +772,8 @@ export function TaskOnetimePage() {
                   <Button
                     size="icon"
                     className="h-9 w-9"
-                    disabled={
-                      isTenant &&
-                      (!tenantOptions ||
-                        tenantOptions.usedTasks >= tenantOptions.limits.maxTasks)
-                    }
-                    onClick={handleOpenNew}
+                    disabled={creationDisabled}
+                    onClick={() => openForm("new")}
                     title={t("task.newTask")}
                     aria-label={t("task.newTask")}
                   >
@@ -995,13 +909,7 @@ export function TaskOnetimePage() {
                           className="h-7 gap-1 rounded-md bg-muted px-2 text-xs font-normal"
                         >
                           <HardDrive className="h-3.5 w-3.5" />
-                          {isTenant
-                            ? Array.isArray(task.probeIds)
-                              ? task.probeIds.length
-                              : 0
-                            : probes?.filter((p: any) =>
-                                p.taskIds?.includes(task.id),
-                              ).length || 0}
+                          {task.probeIds?.length ?? 0}
                         </Badge>
                       ) : (
                         <Button
@@ -1011,13 +919,7 @@ export function TaskOnetimePage() {
                           onClick={() => setProbeModalTaskId(task.id)}
                         >
                           <HardDrive className="h-3.5 w-3.5" />
-                          {isTenant
-                            ? Array.isArray(task.probeIds)
-                              ? task.probeIds.length
-                              : 0
-                            : probes?.filter((p: any) =>
-                                p.taskIds?.includes(task.id),
-                              ).length || 0}
+                          {task.probeIds?.length ?? 0}
                         </Button>
                       )}
                     </TableCell>
@@ -1122,12 +1024,27 @@ export function TaskOnetimePage() {
                                     variant="ghost"
                                     size="icon"
                                     className="h-8 w-8 hover:bg-primary/10 hover:text-primary"
-                                    onClick={() => handleOpenEdit(task.id)}
+                                    onClick={() => openForm("edit", task)}
                                   >
                                     <Pencil className="w-4 h-4" />
                                   </Button>
                                 </TooltipTrigger>
                                 <TooltipContent>编辑任务</TooltipContent>
+                              </Tooltip>
+                              <Tooltip>
+                                <TooltipTrigger asChild>
+                                  <Button
+                                    variant="ghost"
+                                    size="icon"
+                                    className="h-8 w-8 hover:bg-primary/10 hover:text-primary"
+                                    aria-label="复制任务"
+                                    disabled={creationDisabled}
+                                    onClick={() => openForm("copy", task)}
+                                  >
+                                    <Copy className="h-4 w-4" />
+                                  </Button>
+                                </TooltipTrigger>
+                                <TooltipContent>复制任务</TooltipContent>
                               </Tooltip>
 
                               <div className="mx-1 h-4 w-px bg-border" />
@@ -1179,210 +1096,127 @@ export function TaskOnetimePage() {
         onPageSizeChange={setPageSize}
       />
 
-      {/* Editor Modal (New/Edit) */}
-      <Dialog
-        open={isNewModalOpen || editTaskId !== null}
-        onOpenChange={(open) => {
-          if (!open) {
-            setIsNewModalOpen(false);
-            setEditTaskId(null);
-          }
-        }}
-      >
-        <DialogContent className="max-w-2xl max-h-[85vh] overflow-y-auto sm:max-w-[600px]">
-          <DialogHeader>
-            <DialogTitle>
-              {editTaskId ? "编辑" : "创建"}单次任务 - 步骤 {step}/2
-            </DialogTitle>
-          </DialogHeader>
-          <div className="space-y-4 py-2">
-            {/* Step Indicator */}
-            <div className="flex items-center justify-center space-x-4 mb-4">
-              <div
-                className={`flex items-center space-x-2 ${step >= 1 ? "text-primary" : "text-muted-foreground"}`}
-              >
-                <div
-                  className={`w-8 h-8 rounded-full flex items-center justify-center border-2 ${step >= 1 ? "border-primary bg-primary/10" : "border-muted bg-muted"}`}
-                >
-                  1
-                </div>
-                <span className="text-sm font-medium">基础配置</span>
-              </div>
-              <div className="w-12 h-px bg-border" />
-              <div
-                className={`flex items-center space-x-2 ${step >= 2 ? "text-primary" : "text-muted-foreground"}`}
-              >
-                <div
-                  className={`w-8 h-8 rounded-full flex items-center justify-center border-2 ${step >= 2 ? "border-primary bg-primary/10" : "border-muted bg-muted"}`}
-                >
-                  2
-                </div>
-                <span className="text-sm font-medium">SLA阈值配置</span>
-              </div>
-            </div>
+      {delegatedCopy && <DelegatedTaskCopyDialog {...delegatedCopy} onClose={() => setDelegatedCopy(null)} />}
 
+      <Dialog open={formMode !== null} onOpenChange={(open) => { if (!open) closeForm(); }}>
+        <DialogContent
+          showCloseButton={false}
+          aria-describedby={undefined}
+          className="flex max-h-[90dvh] flex-col gap-0 overflow-hidden p-0 sm:max-w-2xl"
+        >
+          <DialogHeader className="shrink-0 gap-4 border-b p-5 sm:px-6">
+            <DialogTitle>
+              {formMode === "edit" ? "编辑单次任务" : formMode === "copy" ? "复制单次任务" : "创建单次任务"}
+            </DialogTitle>
+            <TaskFormSteps step={step} />
+          </DialogHeader>
+          <div key={step} className="min-h-0 space-y-6 overflow-y-auto px-5 py-5 sm:px-6">
             {step === 1 && (
               <>
-                <div className="grid grid-cols-2 gap-4">
-                  <div className="space-y-2">
-                    <Label>任务名称</Label>
-                    <Input
-                      value={formData.name}
-                      onChange={(e) =>
-                        setFormData({ ...formData, name: e.target.value })
-                      }
-                    />
-                  </div>
-                  <div className="space-y-2">
-                    <Label>任务类型</Label>
-                    <Select
-                      value={formData.taskType}
-                      onValueChange={(v) => {
-                        setFormData({ ...formData, taskType: v });
-                        setFormParams(defaultParamsForTaskType(v));
-                        setStep(1);
-                      }}
-                      disabled={!!editTaskId}
-                    >
-                      <SelectTrigger>
-                        <SelectValue />
-                      </SelectTrigger>
-                      <SelectContent>
+                <TaskFormSection title="任务信息">
+                  <div className="grid gap-4 sm:grid-cols-2">
+                    <div className="grid gap-2">
+                      <Label htmlFor="onetime-task-name">任务名称</Label>
+                      <Input
+                        id="onetime-task-name"
+                        value={formData.name}
+                        onChange={(e) => setFormData({ ...formData, name: e.target.value })}
+                      />
+                    </div>
+                    <div className="grid gap-2">
+                      <Label htmlFor="onetime-task-type">任务类型</Label>
+                      <select
+                        id="onetime-task-type"
+                        className="h-9 w-full appearance-none rounded-md border border-input bg-background px-3 text-sm disabled:opacity-60"
+                        value={formData.taskType}
+                        disabled={formMode === "edit"}
+                        onChange={(e) => {
+                          setFormData({ ...formData, taskType: e.target.value });
+                          setFormParams(initialTaskParams(e.target.value));
+                          setValidationErrors([]);
+                        }}
+                      >
+                        {!availableTaskTypes.some(type => type.value === formData.taskType) && (
+                          <option disabled value={formData.taskType}>{getTaskTypeLabel(formData.taskType)}</option>
+                        )}
                         {availableTaskTypes.map((item) => (
-                          <SelectItem key={item.value} value={item.value}>
-                            {item.label}
-                          </SelectItem>
+                          <option key={item.value} value={item.value}>{item.label}</option>
                         ))}
-                      </SelectContent>
-                    </Select>
+                      </select>
+                    </div>
+                    <div className="grid gap-2 sm:col-span-2">
+                      <Label htmlFor="onetime-task-desc">描述（可选）</Label>
+                      <Textarea
+                        id="onetime-task-desc"
+                        value={formData.desc}
+                        onChange={(e) => setFormData({ ...formData, desc: e.target.value })}
+                        rows={2}
+                      />
+                    </div>
+                    <div className="flex items-center gap-3 sm:col-span-2">
+                      <Label htmlFor="onetime-task-enabled">启用任务</Label>
+                      <Switch
+                        id="onetime-task-enabled"
+                        checked={formData.enabled}
+                        onCheckedChange={(enabled) => setFormData({ ...formData, enabled })}
+                      />
+                    </div>
                   </div>
-                </div>
+                </TaskFormSection>
 
-                <div className="space-y-2 flex items-center gap-2">
-                  <Checkbox
-                    id="enabled"
-                    checked={formData.enabled}
-                    onCheckedChange={(v) =>
-                      setFormData({ ...formData, enabled: !!v })
-                    }
-                  />
-                  <Label htmlFor="enabled" className="text-sm font-normal">
-                    启用此任务
-                  </Label>
-                </div>
-
-                <div className="space-y-2">
-                  <Label>描述</Label>
-                  <Textarea
-                    value={formData.desc}
-                    onChange={(e) =>
-                      setFormData({ ...formData, desc: e.target.value })
-                    }
-                    rows={2}
-                  />
-                </div>
-
-                <div className="space-y-2">
-                  <Label>绑定维度（可不绑定）</Label>
-                  <div className="rounded-md border p-2 space-y-1 max-h-40 overflow-y-auto">
-                    {(Array.isArray(dimensions) ? dimensions : []).length ===
-                    0 ? (
-                      <div className="px-2 py-4 text-sm">暂无可绑定维度</div>
-                    ) : (
-                      (Array.isArray(dimensions) ? dimensions : []).map(
-                        (dim: any) => (
-                          <label
-                            key={dim.id}
-                            className="flex items-center gap-2 rounded px-2 py-1.5 hover:bg-muted/60"
-                          >
-                            <Checkbox
-                              checked={formDimensionIds.includes(dim.id)}
-                              onCheckedChange={(checked) => {
-                                setFormDimensionIds((prev) =>
-                                  checked
-                                    ? Array.from(new Set([...prev, dim.id]))
-                                    : prev.filter((id) => id !== dim.id),
-                                );
-                              }}
-                            />
-                            <span className="text-sm">{dim.name}</span>
-                          </label>
-                        ),
-                      )
-                    )}
-                  </div>
-                </div>
-
-                <div className="border rounded-md p-4 bg-muted/20 mt-2">
-                  <h4 className="text-sm mb-4 flex items-center text-foreground">
-                    <span className="bg-primary/10 text-primary p-1 rounded-md mr-2">
-                      ⚙️
-                    </span>
-                    拨测探针网络执行参数
-                  </h4>
-                  <TaskParamsForm
-                    taskType={formData.taskType}
-                    params={formParams}
-                    setParams={setFormParams}
-                    step={1}
-                  />
-                </div>
+                <TaskFormSection title="拨测参数">
+                  <TaskParamsForm taskType={formData.taskType} params={formParams} setParams={setFormParams} step={1} />
+                </TaskFormSection>
+                <TaskFormSection title="绑定维度（可选）">
+                  {dimensionsQuery.isLoading || (sourceTaskId && relationsQuery.isLoading) ? (
+                    <p className="text-sm text-muted-foreground">正在加载维度…</p>
+                  ) : dimensionsQuery.isError || (sourceTaskId && relationsQuery.isError) ? (
+                    <div className="flex items-center gap-2">
+                      <p role="alert" className="text-sm text-destructive">读取绑定维度失败</p>
+                      <Button type="button" variant="link" size="sm" onClick={() => {
+                        if (dimensionsQuery.isError) void dimensionsQuery.refetch();
+                        if (!isTenant && relationsQuery.isError) void relationsQuery.refetch();
+                      }}>重试</Button>
+                    </div>
+                  ) : dimensions?.length ? (
+                    <div className="grid max-h-40 gap-2 overflow-y-auto sm:grid-cols-2">
+                      {dimensions.map((dim: any) => (
+                        <label key={dim.id} className="flex min-w-0 items-center gap-2 rounded-md border px-3 py-2 text-sm hover:bg-muted/60">
+                          <input
+                            type="checkbox"
+                            checked={formDimensionIds.includes(dim.id)}
+                            className="size-4 shrink-0 accent-primary"
+                            onChange={(e) => setDimensionSelection(e.target.checked
+                              ? [...formDimensionIds, dim.id]
+                              : formDimensionIds.filter((id) => id !== dim.id))}
+                          />
+                          <span className="break-words">{dim.name}</span>
+                        </label>
+                      ))}
+                    </div>
+                  ) : <p className="text-sm text-muted-foreground">暂无可绑定维度</p>}
+                </TaskFormSection>
               </>
             )}
-
-            {step === 2 && (
-              <div className="border rounded-md p-4 bg-muted/20 mt-2">
-                <h4 className="text-sm mb-4 flex items-center text-foreground">
-                  <span className="bg-primary/10 text-primary p-1 rounded-md mr-2">
-                    📊
-                  </span>
-                  告警等级 SLA 阈值参数
-                </h4>
-                <div className="text-xs mb-4">
-                  单次任务也可以设置SLA作为基础判断依据。
-                </div>
-                <TaskParamsForm
-                  taskType={formData.taskType}
-                  params={formParams}
-                  setParams={setFormParams}
-                  step={2}
-                />
-              </div>
+            {step === 2 && <TaskParamsForm taskType={formData.taskType} params={formParams} setParams={setFormParams} step={2} />}
+            {step === 3 && <OneTimeStatusPageNotice />}
+            {validationErrors.length > 0 && (
+              <ul role="alert" className="space-y-1 text-sm text-destructive">
+                {validationErrors.map((error) => <li key={error}>{error}</li>)}
+              </ul>
             )}
           </div>
-          <DialogFooter className="mt-4 flex sm:justify-between w-full">
-            <Button
-              variant="outline"
-              onClick={() => {
-                setIsNewModalOpen(false);
-                setEditTaskId(null);
-                setStep(1);
-              }}
-            >
-              取消
-            </Button>
-            <div className="flex gap-2">
-              {step === 2 && (
-                <Button variant="outline" onClick={handlePrevStep}>
-                  上一步
-                </Button>
-              )}
-              {step === 1 && <Button onClick={handleNextStep}>下一步</Button>}
-              {step === 2 && (
-                <Button
-                  onClick={handleSubmitForm}
-                  disabled={
-                    createMutation.isPending || updateMutation.isPending
-                  }
-                >
-                  {(createMutation.isPending || updateMutation.isPending) && (
-                    <Loader2 className="mr-2 h-4 w-4 animate-spin" />
-                  )}
-                  保存
-                </Button>
-              )}
-            </div>
-          </DialogFooter>
+          <TaskFormFooter
+            step={step}
+            onBack={() => setStep(step === 3 ? 2 : 1)}
+            onNext={handleNextStep}
+            onCancel={closeForm}
+            onSubmit={handleSubmitForm}
+            submitLabel={formMode === "edit" ? "保存" : "创建任务"}
+            pending={savingForm}
+            quickCreate={formMode === "copy"}
+            disabled={!!sourceTaskId && !relationsQuery.isSuccess}
+          />
         </DialogContent>
       </Dialog>
 
@@ -1391,7 +1225,7 @@ export function TaskOnetimePage() {
       {/* Dispatch Confirm Modal */}
       <Dialog
         open={dispatchConfirmTaskId !== null}
-        onOpenChange={(open) => !open && setDispatchConfirmTaskId(null)}
+        onOpenChange={(open) => !open && !dispatchMutation.isPending && setDispatchConfirmTaskId(null)}
       >
         <DialogContent className="max-w-3xl">
           <DialogHeader>
@@ -1399,36 +1233,24 @@ export function TaskOnetimePage() {
           </DialogHeader>
 
           <div className="py-4">
-            {!dispatchKey ? (
+            {!run ? (
               <div className="text-center py-8 space-y-4">
                 <Zap className="h-12 w-12 mx-auto text-primary fill-current" />
                 <p>确认要立即对已关联的探针下发拨测任务吗？</p>
                 <div className="text-sm">
                   任务将下发至{" "}
-                  {isTenant
-                    ? Array.isArray(
-                        rawTasks?.find((t: any) => t.id === dispatchConfirmTaskId)
-                          ?.probeIds,
-                      )
-                      ? rawTasks.find((t: any) => t.id === dispatchConfirmTaskId)
-                          .probeIds.length
-                      : 0
-                    : probes?.filter((p: any) =>
-                        p.taskIds?.includes(dispatchConfirmTaskId),
-                      )?.length || 0}{" "}
+                  {dispatchProbeIds.length}{" "}
                   个探针。
                 </div>
               </div>
             ) : (
               <div className="space-y-4">
                 <div className="flex justify-between items-center text-sm">
-                  <span className="font-mono">Dispatch Key: {dispatchKey}</span>
-                  {liveResults &&
-                    Array.isArray(liveResults) &&
-                    liveResults.length > 0 && (
-                      <span>收到 {liveResults.length} 个结果</span>
-                    )}
+                  <span className="font-mono">下发标识 {run.key}</span>
+                  <span>已结束 {results.data?.filter(row => row.status === "finished" || row.status === "failed").length ?? 0} / {run.probeIds.length}</span>
                 </div>
+                {results.isError && <p role="alert">读取结果失败。{results.error.message}</p>}
+                {results.timedOut && <p role="status">已等待 5 分钟，可手动刷新查看迟到的结果。</p>}
                 <ScrollArea className="h-[300px] border rounded-md">
                   <Table>
                     <TableHeader>
@@ -1440,44 +1262,33 @@ export function TaskOnetimePage() {
                       </TableRow>
                     </TableHeader>
                     <TableBody>
-                      {probes
-                        ?.filter((p: any) =>
-                          p.taskIds?.includes(dispatchConfirmTaskId),
-                        )
-                        .map((probe: any) => {
-                          const result = Array.isArray(liveResults)
-                            ? liveResults.find(
-                                (r: any) => r.probeId === probe.id,
-                              )
-                            : null;
-                          return (
-                            <TableRow key={probe.id}>
-                              <TableCell>{probe.name}</TableCell>
-                              <TableCell>
-                                {!result ? (
-                                  <span className="flex items-center gap-2 text-xs">
-                                    <Loader2 className="h-3 w-3 animate-spin" />{" "}
-                                    执行中
-                                  </span>
-                                ) : result.resultCode === 2400 ? (
-                                  <Badge className="bg-emerald-500/15 text-emerald-600">
-                                    成功
-                                  </Badge>
-                                ) : (
-                                  <Badge variant="destructive">失败</Badge>
-                                )}
-                              </TableCell>
-                              <TableCell className="font-mono text-sm">
-                                {result
-                                  ? `${Number(result.responseTime || 0).toFixed(1)}ms`
-                                  : "-"}
-                              </TableCell>
-                              <TableCell className="text-sm max-w-[200px] truncate">
-                                {result?.errMsg || result?.responseMessage || result?.subprotocol || (result ? "OK" : "-")}
-                              </TableCell>
-                            </TableRow>
-                          );
-                        })}
+                      {run.probeIds.map(probeId => {
+                        const row = rowsByProbe.get(probeId);
+                        const raw = row?.raw;
+                        const finished = row?.status === "finished";
+                        const failed = row?.status === "failed";
+                        const latency = raw?.durationMs ?? raw?.responseTime ?? raw?.icmpTime ?? raw?.queryTime ?? raw?.dnsTime;
+                        return (
+                          <TableRow key={probeId}>
+                            <TableCell>{row?.probeName || `探针 #${probeId}`}</TableCell>
+                            <TableCell>
+                              {failed || finished && !row.success ? (
+                                <Badge variant="destructive">{failed ? "下发失败" : "失败"}</Badge>
+                              ) : finished ? (
+                                <Badge className="bg-emerald-500/15 text-emerald-600">成功</Badge>
+                              ) : (
+                                <span>{results.timedOut ? "尚未回传" : "等待结果"}</span>
+                              )}
+                            </TableCell>
+                            <TableCell className="font-mono text-sm">
+                              {typeof latency === "number" ? `${latency.toFixed(1)} ms` : "-"}
+                            </TableCell>
+                            <TableCell className="text-sm max-w-[200px] truncate">
+                              {raw?.errMsg || raw?.responseMessage || raw?.subprotocol || raw?.resultCode || "-"}
+                            </TableCell>
+                          </TableRow>
+                        );
+                      })}
                     </TableBody>
                   </Table>
                 </ScrollArea>
@@ -1486,13 +1297,17 @@ export function TaskOnetimePage() {
           </div>
 
           <DialogFooter>
+            {(results.timedOut || results.isError) && (
+              <Button variant="outline" disabled={results.isFetching} onClick={() => results.refetch()}>刷新结果</Button>
+            )}
             <Button
               variant="outline"
+              disabled={dispatchMutation.isPending}
               onClick={() => setDispatchConfirmTaskId(null)}
             >
-              {dispatchKey ? "关闭" : "取消"}
+              {run ? "关闭" : "取消"}
             </Button>
-            {!dispatchKey && (
+            {!run && (
               <Button
                 onClick={handleDispatchAction}
                 disabled={dispatchMutation.isPending}
@@ -1503,40 +1318,6 @@ export function TaskOnetimePage() {
           </DialogFooter>
         </DialogContent>
       </Dialog>
-
-      {/* Validation AlertDialog */}
-      <AlertDialog
-        open={validationErrors.length > 0}
-        onOpenChange={(open) => !open && setValidationErrors([])}
-      >
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle className="text-destructive flex items-center gap-2">
-              ⚠️ 表单校验失败
-            </AlertDialogTitle>
-            <AlertDialogDescription asChild>
-              <div className="space-y-2">
-                <p className="text-sm">以下字段未通过验证，请修正后重试：</p>
-                <ul className="list-disc pl-5 space-y-1">
-                  {validationErrors.map((err, i) => (
-                    <li
-                      key={i}
-                      className="text-sm text-destructive font-medium"
-                    >
-                      {err}
-                    </li>
-                  ))}
-                </ul>
-              </div>
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogAction onClick={() => setValidationErrors([])}>
-              知道了
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
 
       <AlertDialog
         open={Boolean(deleteTaskTarget)}

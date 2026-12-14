@@ -1,4 +1,5 @@
 import { useMemo, useState } from "react";
+import { escapeHTML } from "@/lib/html";
 import ReactECharts from "echarts-for-react";
 import { useQuery } from "@tanstack/react-query";
 import { Loader2, Network, RotateCw, Search } from "lucide-react";
@@ -61,9 +62,9 @@ export function TopologyPage() {
       tooltip: {
         trigger: "item",
         formatter: (params: any) => {
-          if (params.dataType === "edge") return params.data?.label || params.data?.type || "";
+          if (params.dataType === "edge") return escapeHTML(params.data?.label || params.data?.type || "");
           const node = params.data || {};
-          return `${node.name}<br/>${node.categoryName || node.type}<br/>${node.status || ""}`;
+          return `${escapeHTML(node.name)}<br/>${escapeHTML(node.categoryName || node.type)}<br/>${escapeHTML(node.status || "")}`;
         },
       },
       legend: [{ top: 0, textStyle: { color: theme.mutedForeground } }],

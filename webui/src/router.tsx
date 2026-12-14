@@ -1,11 +1,13 @@
 import {
-  createRootRoute,
+  createRootRouteWithContext,
   createRoute,
   createRouter,
   lazyRouteComponent,
   Outlet,
   redirect,
 } from "@tanstack/react-router";
+import type { QueryClient } from "@tanstack/react-query";
+import { queryKeys } from "@/lib/queryKeys";
 import { useAuthStore, type User } from "@/stores";
 import { apiGet } from "@/lib/api";
 import { LoginPage } from "@/pages/auth/LoginPage";
@@ -59,11 +61,12 @@ import { isAdminRole, homeForRole, canVisitWorkspacePath } from "@/lib/permissio
 const TenantTaskPage = lazyRouteComponent(() => import("@/pages/tenant/TenantTaskPage"), "TenantTaskPage");
 const TenantManagePage = lazyRouteComponent(() => import("@/pages/system/TenantManagePage"), "TenantManagePage");
 
-import { StatusPage } from "@/pages/status/StatusPage";
+const StatusPage = lazyRouteComponent(() => import("@/pages/status/StatusPage"), "StatusPage");
 const StatusPagesManagePage = lazyRouteComponent(() => import("@/pages/status/StatusPagesManagePage"), "StatusPagesManagePage");
 
 // Root Route
-const rootRoute = createRootRoute({
+const rootRoute = createRootRouteWithContext<{queryClient: QueryClient}>()({
+  errorComponent: () => <main className="p-8"><p>页面加载失败</p><button className="mt-3 underline" onClick={() => window.location.reload()}>重新加载</button></main>,
   component: () => <Outlet />,
 });
 
@@ -79,14 +82,14 @@ const layoutRoute = createRoute({
   getParentRoute: () => rootRoute,
   id: "layout",
   component: AppLayout,
-  beforeLoad: async ({ location }) => {
+  beforeLoad: async ({ location, context }) => {
     const {token, user, setAuth} = useAuthStore.getState();
     if (!token) {
       throw redirect({
         to: "/",
       });
     }
-    const current = await apiGet<User>("/auth/me");
+    const current = await context.queryClient.fetchQuery({ queryKey: queryKeys.auth.me(), queryFn: () => apiGet<User>("/auth/me"), staleTime: 30_000 });
     if (useAuthStore.getState().token !== token) throw redirect({ to: "/" });
     if (user?.tenantId !== current.tenantId || user?.roleType !== current.roleType || user?.id !== current.id) {
       setAuth(token, current);
@@ -490,7 +493,7 @@ const routeTree = rootRoute.addChildren([
 ]);
 
 // Final Router
-export const router = createRouter({ routeTree });
+export const router = createRouter({ routeTree, context: { queryClient: undefined! } });
 
 // Type Safety
 declare module "@tanstack/react-router" {

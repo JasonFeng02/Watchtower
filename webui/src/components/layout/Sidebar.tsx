@@ -46,6 +46,7 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { LanguageToggle } from "@/components/layout/LanguageToggle";
 import { ThemeToggle } from "@/components/layout/ThemeToggle";
+import { toast } from "sonner";
 import { useAuthStore } from "@/stores";
 import { isAdminRole, isTenantFeature } from "@/lib/permission";
 
@@ -57,9 +58,13 @@ export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
   const isAdmin = isAdminRole(user?.roleType);
   const isPathActive = (path: string) =>
     location.pathname === path || location.pathname.startsWith(`${path}/`);
-  const handleLogout = () => {
-    logout();
-    navigate({ to: "/" });
+  const handleLogout = async () => {
+    try {
+      await logout();
+    } catch {
+      toast.error("本机登录信息已清除，未能确认服务器会话已吊销");
+    }
+    if (!localStorage.getItem("wt_token")) await navigate({ to: "/" });
   };
 
   const navGroups = [

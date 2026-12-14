@@ -53,6 +53,8 @@ import {
 } from "@/components/ui/select";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { apiGet, apiPost, apiPut, apiDelete } from "@/lib/api";
+import { copyText } from "@/lib/clipboard";
+import { queryKeys } from "@/lib/queryKeys";
 import {
   Plus,
   Pencil,
@@ -70,6 +72,22 @@ import dayjs from "dayjs";
 import { toast } from "sonner";
 import { TablePagination } from "@/components/common/TablePagination";
 import { useTablePagination } from "@/hooks/use-table-pagination";
+import { getTaskTypeLabel, normalizeTaskType, usesBoundProbes } from "@/lib/taskType";
+
+type TaskChoice = {
+  id: number;
+  tenantId?: number;
+  probeIds?: number[];
+  schedulePolicy?: { mode?: string };
+  name: string;
+  taskType: string;
+  desc?: string;
+  updatedAt?: string;
+};
+
+function taskTypeKey(task: TaskChoice) {
+  return normalizeTaskType(task.taskType) || task.taskType;
+}
 
 export function ProbePage() {
   const { t } = useTranslation();
@@ -94,6 +112,8 @@ export function ProbePage() {
   const [taskDialogOpen, setTaskDialogOpen] = useState(false);
   const [activeProbeForTasks, setActiveProbeForTasks] = useState<any>(null);
   const [taskSearchQuery, setTaskSearchQuery] = useState("");
+  const [taskTenantFilter, setTaskTenantFilter] = useState("all");
+  const [taskTypeFilter, setTaskTypeFilter] = useState("all");
   const [selectedTaskIds, setSelectedTaskIds] = useState<number[]>([]);
   const [initialTaskIds, setInitialTaskIds] = useState<number[]>([]);
 
@@ -109,17 +129,24 @@ export function ProbePage() {
     queryKey: ["site-probes"],
     queryFn: () => apiGet("/relation/prober-site"),
   });
-  const { data: probeTasks = [] } = useQuery({
-    queryKey: ["probe-tasks"],
-    queryFn: () => apiGet("/relation/prober-task"),
-  });
   const { data: sites = [] } = useQuery({
     queryKey: ["sites"],
     queryFn: () => apiGet("/sites"),
   });
-  const { data: tasks = [] } = useQuery({
-    queryKey: ["tasks"],
-    queryFn: () => apiGet("/tasks"),
+  // Bindings live on tasks (task.probeIds); the same list backs counts and the dialog.
+  const taskQuery = useQuery({
+    queryKey: queryKeys.tasks.scope("admin"),
+    queryFn: () => apiGet<TaskChoice[]>("/tasks"),
+  });
+  const allTasks = taskQuery.data ?? [];
+  const tasks = useMemo(
+    () => allTasks.filter(usesBoundProbes),
+    [allTasks],
+  );
+  const tenantQuery = useQuery({
+    queryKey: ["tenants"],
+    queryFn: () => apiGet<Array<{ id: number; name: string }>>("/tenants"),
+    enabled: taskDialogOpen,
   });
 
   const getSiteName = (probeId: number) => {
@@ -133,17 +160,17 @@ export function ProbePage() {
     return site ? site.name : "未知";
   };
 
-  const getTaskCount = (probeId: number) => {
-    return (Array.isArray(probeTasks) ? probeTasks : []).filter(
-      (x: any) => x.probeId === probeId,
-    ).length;
-  };
-
-  const getBoundTaskIdsForProbe = (probeId: number) => {
-    return (Array.isArray(probeTasks) ? probeTasks : [])
-      .filter((pt: any) => pt.probeId === probeId)
-      .map((pt: any) => pt.taskId);
-  };
+  const taskIdsByProbe = useMemo(() => {
+    const byProbe = new Map<number, number[]>();
+    for (const task of tasks) {
+      for (const id of task.probeIds ?? []) {
+        const taskIds = byProbe.get(id);
+        if (taskIds) taskIds.push(task.id);
+        else byProbe.set(id, [task.id]);
+      }
+    }
+    return byProbe;
+  }, [tasks]);
 
   // Mutations
   const createMut = useMutation({
@@ -197,6 +224,7 @@ export function ProbePage() {
     mutationFn: (id: number) => apiDelete(`/prober/${id}`),
     onSuccess: () => {
       toast.success("探针已删除");
+      qc.invalidateQueries({ queryKey: queryKeys.tasks.all() });
       qc.invalidateQueries({ queryKey: ["probes"] });
       qc.invalidateQueries({ queryKey: ["site-probes"] });
       setDeleteConfirmId(null);
@@ -212,37 +240,17 @@ export function ProbePage() {
   });
 
   const saveTaskAssociationsMut = useMutation({
-    mutationFn: async ({
-      probeId,
-      nextTaskIds,
-      prevTaskIds,
-    }: {
-      probeId: number;
-      nextTaskIds: number[];
-      prevTaskIds: number[];
-    }) => {
-      const nextSet = new Set(nextTaskIds);
-      const prevSet = new Set(prevTaskIds);
-      const toAdd = nextTaskIds.filter((id) => !prevSet.has(id));
-      const toDel = prevTaskIds.filter((id) => !nextSet.has(id));
-
-      await Promise.all([
-        ...toAdd.map((taskId) =>
-          apiPost("/relation/prober-task", { probeId, taskId }),
-        ),
-        ...toDel.map((taskId) =>
-          apiDelete("/relation/prober-task", { probeId, taskId }),
-        ),
-      ]);
-    },
+    mutationFn: ({ probeId, nextTaskIds }: { probeId: number; nextTaskIds: number[] }) =>
+      apiPut(`/probe/${probeId}/tasks`, {
+        taskIds: Array.from(new Set(nextTaskIds)).sort((left, right) => left - right),
+      }),
     onSuccess: () => {
       toast.success("任务关联已更新");
-      qc.invalidateQueries({ queryKey: ["probe-tasks"] });
-      setTaskDialogOpen(false);
-      setActiveProbeForTasks(null);
-      setTaskSearchQuery("");
-      setSelectedTaskIds([]);
-      setInitialTaskIds([]);
+      handleCloseTaskDialog();
+    },
+    onSettled: (_data, _error, { probeId }) => {
+      qc.invalidateQueries({ queryKey: queryKeys.tasks.all() });
+      qc.invalidateQueries({ queryKey: ["probe-diagnostics", probeId] });
     },
     onError: (err: any) => toast.error(`更新关联失败: ${err.message}`),
   });
@@ -278,9 +286,12 @@ export function ProbePage() {
   };
 
   const handleOpenTasks = (probe: any) => {
-    const boundTaskIds = getBoundTaskIdsForProbe(probe.id);
+    if (!taskQuery.isSuccess) return;
+    const boundTaskIds = taskIdsByProbe.get(probe.id) ?? [];
     setActiveProbeForTasks(probe);
     setTaskSearchQuery("");
+    setTaskTenantFilter("all");
+    setTaskTypeFilter("all");
     setSelectedTaskIds(boundTaskIds);
     setInitialTaskIds(boundTaskIds);
     setTaskDialogOpen(true);
@@ -290,6 +301,8 @@ export function ProbePage() {
     setTaskDialogOpen(false);
     setActiveProbeForTasks(null);
     setTaskSearchQuery("");
+    setTaskTenantFilter("all");
+    setTaskTypeFilter("all");
     setSelectedTaskIds([]);
     setInitialTaskIds([]);
   };
@@ -304,27 +317,10 @@ export function ProbePage() {
   };
 
   const handleCopy = async (text: string) => {
-    if (navigator.clipboard) {
-      try {
-        await navigator.clipboard.writeText(text);
-        toast.success("已复制到剪贴板");
-        return;
-      } catch (err) {
-        console.error("Clipboard API failed:", err);
-      }
-    }
-
-    // Fallback to execCommand for non-HTTPS or failed clipboard API
     try {
-      const textArea = document.createElement("textarea");
-      textArea.value = text;
-      document.body.appendChild(textArea);
-      textArea.select();
-      document.execCommand("copy");
-      document.body.removeChild(textArea);
+      await copyText(text);
       toast.success("已复制到剪贴板");
-    } catch (err) {
-      console.error("Fallback copy failed:", err);
+    } catch {
       toast.error("复制失败");
     }
   };
@@ -353,17 +349,31 @@ export function ProbePage() {
   }, [probes, searchQuery]);
 
   const filteredTasks = useMemo(() => {
-    if (!Array.isArray(tasks)) return [];
-    if (!taskSearchQuery.trim()) return tasks;
-    const q = taskSearchQuery.toLowerCase();
+    const q = taskSearchQuery.trim().toLowerCase();
     return tasks.filter(
-      (t: any) =>
-        t.name.toLowerCase().includes(q) || t.desc?.toLowerCase().includes(q),
+      (task) =>
+        (taskTenantFilter === "all" || String(task.tenantId ?? 0) === taskTenantFilter) &&
+        (taskTypeFilter === "all" || taskTypeKey(task) === taskTypeFilter) &&
+        (!q || task.name.toLowerCase().includes(q) || task.desc?.toLowerCase().includes(q)),
     );
-  }, [tasks, taskSearchQuery]);
+  }, [tasks, taskSearchQuery, taskTenantFilter, taskTypeFilter]);
+
+  const taskTypeOptions = useMemo(() => {
+    const types = new Set(tasks.map(taskTypeKey).filter(Boolean));
+    return Array.from(types).sort((left, right) => getTaskTypeLabel(left).localeCompare(getTaskTypeLabel(right)));
+  }, [tasks]);
+
+  const tenantNames = useMemo(() => {
+    const names = new Map<number, string>([[0, "平台任务"]]);
+    tenantQuery.data?.forEach(({ id, name }) => names.set(id, name));
+    tasks.forEach(({ tenantId }) => {
+      if (tenantId && !names.has(tenantId)) names.set(tenantId, `租户 #${tenantId}`);
+    });
+    return names;
+  }, [tasks, tenantQuery.data]);
 
   const filteredTaskIds = useMemo(
-    () => filteredTasks.map((task: any) => task.id),
+    () => filteredTasks.map((task) => task.id),
     [filteredTasks],
   );
 
@@ -407,9 +417,11 @@ export function ProbePage() {
     setPageSize,
   } = useTablePagination(filteredProbes);
 
+  // D4: the install command is https-only; never emit a plaintext curl.
+  const deployOverHttps = window.location.protocol === "https:";
   const getDeployScript = (token: string) => {
-    const baseUrl = `${window.location.protocol}//${window.location.host}/api/v1/prober/install.sh`;
-    return `curl -fsSL -H "X-Probe-Token: ${token}" "${baseUrl}" | sudo bash`;
+    const baseUrl = `https://${window.location.host}/api/v1/prober/install.sh`;
+    return `curl --proto '=https' --tlsv1.2 -fsSL -H "X-Probe-Token: ${token}" "${baseUrl}" | sudo bash`;
   };
 
   return (
@@ -509,10 +521,12 @@ export function ProbePage() {
                         variant="outline"
                         size="sm"
                         className="h-7 px-2 text-xs gap-1 hover:bg-muted font-normal"
-                        onClick={() => handleOpenTasks(probe)}
+                        disabled={taskQuery.isPending || taskQuery.isFetching && taskQuery.isError}
+                        aria-label={taskQuery.isError ? "重试加载任务关联" : `管理 ${probe.name} 的关联任务`}
+                        onClick={() => taskQuery.isError ? taskQuery.refetch() : handleOpenTasks(probe)}
                       >
                         <Monitor className="h-3 w-3 opacity-60" />{" "}
-                        {getTaskCount(probe.id)}
+                        {taskQuery.isError ? "重试" : taskQuery.isPending ? "加载中" : (taskIdsByProbe.get(probe.id)?.length ?? 0)}
                       </Button>
                     </TableCell>
                     <TableCell className="text-sm">
@@ -547,6 +561,12 @@ export function ProbePage() {
                                 <h4 className="text-sm">部署脚本</h4>
                               </div>
 
+                              {!deployOverHttps ? (
+                                <div role="alert" className="rounded border border-red-500/50 bg-red-500/10 p-3 text-xs text-red-300">
+                                  当前通过 HTTP 访问，探针安装命令需使用 https 地址（请通过 https:// 访问控制台或在系统设置中配置 https 的 server_base_url）
+                                </div>
+                              ) : null}
+                              {deployOverHttps ? (
                               <div className="relative group/code">
                                 <div className="bg-zinc-900 border border-zinc-800 p-3 rounded font-mono text-xs break-all pr-12 text-zinc-300">
                                   {getDeployScript(probe.token)}
@@ -562,6 +582,10 @@ export function ProbePage() {
                                   <Copy className="h-3.5 w-3.5" />
                                 </Button>
                               </div>
+                              ) : null}
+                              <p className="text-[11px] text-zinc-400">
+                                使用安装器签发的证书时，请先将安装时显示的 CA 公钥证书（默认位于 &lt;安装目录&gt;/tls/public/ca.crt）加入探针主机的系统信任库。
+                              </p>
                             </div>
                           </PopoverContent>
                         </Popover>
@@ -649,6 +673,7 @@ export function ProbePage() {
       <Dialog
         open={taskDialogOpen}
         onOpenChange={(open) => {
+          if (saveTaskAssociationsMut.isPending) return;
           if (!open) {
             handleCloseTaskDialog();
           } else {
@@ -656,28 +681,61 @@ export function ProbePage() {
           }
         }}
       >
-        <DialogContent className="sm:max-w-[700px] h-[600px] flex flex-col p-0 overflow-hidden">
+        <DialogContent className="sm:max-w-4xl h-[min(660px,90dvh)] flex flex-col gap-0 p-0 overflow-hidden">
           <div className="p-6 border-b">
             <DialogHeader>
               <DialogTitle className="text-xl">关联任务</DialogTitle>
-              <DialogDescription className="mt-1">选择任务</DialogDescription>
+              <DialogDescription className="mt-1">{activeProbeForTasks?.name}</DialogDescription>
             </DialogHeader>
             <div className="relative mt-4">
               <Search className="absolute left-2.5 top-2.5 h-4 w-4" />
               <Input
-                placeholder="任务名称搜索"
+                aria-label="搜索任务名称或描述"
+                placeholder="搜索任务名称或描述"
                 className="pl-8 h-9"
                 value={taskSearchQuery}
                 onChange={(e) => setTaskSearchQuery(e.target.value)}
               />
             </div>
+            <div className="mt-3 grid gap-2 sm:grid-cols-2">
+              <Select value={taskTenantFilter} onValueChange={setTaskTenantFilter}>
+                <SelectTrigger aria-label="筛选租户">
+                  <SelectValue placeholder="筛选租户" />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="all">全部租户</SelectItem>
+                  {Array.from(tenantNames, ([id, name]) => (
+                    <SelectItem key={id} value={String(id)}>{name}</SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+              <Select value={taskTypeFilter} onValueChange={setTaskTypeFilter}>
+                <SelectTrigger aria-label="筛选任务类型">
+                  <SelectValue placeholder="筛选任务类型" />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="all">全部任务类型</SelectItem>
+                  {taskTypeOptions.map((type) => (
+                    <SelectItem key={type} value={type}>{getTaskTypeLabel(type)}</SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+            {tenantQuery.isError && (
+              <p role="alert" className="mt-2 text-xs text-muted-foreground">
+                租户名称加载失败，当前按 ID 显示。
+                <button className="ml-1 underline" onClick={() => tenantQuery.refetch()}>重试</button>
+              </p>
+            )}
           </div>
-          <ScrollArea className="flex-1">
+          <div className="min-h-0 flex-1 overflow-auto">
             <Table>
               <TableHeader>
                 <TableRow>
                   <TableHead className="w-[50px]">
                     <Checkbox
+                      aria-label="全选筛选结果"
+                      disabled={!filteredTaskIds.length || saveTaskAssociationsMut.isPending}
                       checked={
                         filteredTaskSelectionIndeterminate
                           ? "indeterminate"
@@ -689,6 +747,8 @@ export function ProbePage() {
                     />
                   </TableHead>
                   <TableHead>任务名称</TableHead>
+                  <TableHead className="w-[120px]">租户</TableHead>
+                  <TableHead className="w-[110px]">类型</TableHead>
                   <TableHead>描述</TableHead>
                   <TableHead className="w-[80px] text-center">
                     关联探针
@@ -697,27 +757,32 @@ export function ProbePage() {
                 </TableRow>
               </TableHeader>
               <TableBody>
-                {filteredTasks.length === 0 ? (
+                {taskQuery.isPending || taskQuery.isError || filteredTasks.length === 0 ? (
                   <TableRow>
-                    <TableCell colSpan={5} className="h-32 text-center">
-                      暂无可用任务
+                    <TableCell colSpan={7} className="h-32 text-center">
+                      {taskQuery.isError ? (
+                        <span role="alert">
+                          任务列表加载失败
+                          <Button variant="link" onClick={() => taskQuery.refetch()}>重试</Button>
+                        </span>
+                      ) : taskQuery.isPending ? "正在加载任务…" : "没有符合条件的任务"}
                     </TableCell>
                   </TableRow>
                 ) : (
-                  filteredTasks.map((task: any) => {
+                  filteredTasks.map((task) => {
                     const isChecked = selectedTaskIds.includes(task.id);
-                    const boundProbeCount = (
-                      Array.isArray(probeTasks) ? probeTasks : []
-                    ).filter((pt: any) => pt.taskId === task.id).length;
+                    const boundProbeCount = task.probeIds?.length ?? 0;
 
                     return (
                       <TableRow
                         key={task.id}
                         className="cursor-pointer"
-                        onClick={() => toggleTaskSelection(task.id, !isChecked)}
+                        onClick={() => !saveTaskAssociationsMut.isPending && toggleTaskSelection(task.id, !isChecked)}
                       >
                         <TableCell>
                           <Checkbox
+                            aria-label={`关联 ${task.name}`}
+                            disabled={saveTaskAssociationsMut.isPending}
                             checked={isChecked}
                             onCheckedChange={(checked) => {
                               toggleTaskSelection(task.id, checked === true);
@@ -727,6 +792,12 @@ export function ProbePage() {
                         </TableCell>
                         <TableCell className="font-medium">
                           {task.name}
+                        </TableCell>
+                        <TableCell className="text-sm">
+                          {tenantNames.get(task.tenantId ?? 0)}
+                        </TableCell>
+                        <TableCell>
+                          <Badge variant="outline">{getTaskTypeLabel(task.taskType)}</Badge>
                         </TableCell>
                         <TableCell
                           className="text-sm max-w-[150px] truncate"
@@ -750,12 +821,11 @@ export function ProbePage() {
                 )}
               </TableBody>
             </Table>
-          </ScrollArea>
+          </div>
           <DialogFooter className="border-t p-4 flex items-center sm:justify-between">
             <div className="text-xs">
               已选择{" "}
-              <span className="text-primary">{selectedTaskIds.length}</span> /{" "}
-              {Array.isArray(tasks) ? tasks.length : 0} 个任务
+              <span className="text-primary">{selectedTaskIds.length}</span> 个任务 · 筛选结果 {filteredTasks.length} 个
             </div>
             <div className="flex items-center gap-2">
               <Button
@@ -769,7 +839,7 @@ export function ProbePage() {
                   saveTaskAssociationsMut.isPending
                 }
               >
-                {allFilteredTasksSelected ? "取消全选" : "全选"}
+                {allFilteredTasksSelected ? "取消全选筛选结果" : "全选筛选结果"}
               </Button>
               <Button
                 type="button"
@@ -786,7 +856,6 @@ export function ProbePage() {
                   saveTaskAssociationsMut.mutate({
                     probeId: activeProbeForTasks.id,
                     nextTaskIds: selectedTaskIds,
-                    prevTaskIds: initialTaskIds,
                   });
                 }}
                 disabled={

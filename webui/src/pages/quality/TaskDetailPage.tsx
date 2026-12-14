@@ -1,4 +1,6 @@
+import { normalizeList, pickDefined, pickText, toNumeric, parseTimestampMs } from "@/lib/data-utils";
 import { useDeferredValue, useMemo, useState } from "react";
+import { escapeHTML, safeMarker } from "@/lib/html";
 import { useQuery } from "@tanstack/react-query";
 import { useNavigate, useSearch } from "@tanstack/react-router";
 import dayjs from "dayjs";
@@ -92,12 +94,12 @@ const CHART_EXCLUDED_FIELDS = new Set([
   "sampleCount",
   "taskId",
   "probeId",
-  "taskProbeId",
+  "dispatchId",
   "probeName",
 ]);
 const SNAPSHOT_EXCLUDED_FIELDS = new Set([
   "taskId",
-  "taskProbeId",
+  "dispatchId",
   "probeId",
   "probeName",
 ]);
@@ -234,28 +236,11 @@ const FIELD_LABELS_ZH: Record<string, string> = {
   lastByteTime: "最后字节耗时 (ms)",
 };
 
-function normalizeList(data: any): any[] {
-  if (Array.isArray(data)) return data;
-  if (!data || typeof data !== "object") return [];
-  if (Array.isArray(data.items)) return data.items;
-  if (Array.isArray(data.list)) return data.list;
-  if (Array.isArray(data.records)) return data.records;
-  if (Array.isArray(data.rows)) return data.rows;
-  return [];
-}
 
-function pickDefined<T = any>(...values: T[]) {
-  return values.find((v) => v !== undefined && v !== null && v !== "") as
-    | T
-    | undefined;
-}
 
-function pickText(...values: any[]) {
-  const value = pickDefined(...values);
-  if (value === undefined || value === null) return undefined;
-  const text = String(value).trim();
-  return text.length > 0 ? text : undefined;
-}
+
+
+
 
 function getRowProbeId(row: any) {
   return pickText(
@@ -280,18 +265,7 @@ function getProbeName(probe: any, probeId?: string) {
   );
 }
 
-function toNumeric(value: any): number | undefined {
-  if (typeof value === "number" && Number.isFinite(value)) return value;
-  if (typeof value === "boolean") return value ? 1 : 0;
-  if (typeof value === "string") {
-    const text = value.trim();
-    if (/^-?\d+(\.\d+)?$/.test(text)) {
-      const parsed = Number(text);
-      if (Number.isFinite(parsed)) return parsed;
-    }
-  }
-  return undefined;
-}
+
 
 function quantile(values: number[], q: number): number {
   if (values.length === 0) return 0;
@@ -382,27 +356,7 @@ function formatFieldLabel(field: string) {
   return field.replace(/([A-Z])/g, " $1").replace(/^./, (c) => c.toUpperCase());
 }
 
-function parseTimestampMs(value: any): number {
-  if (value instanceof Date) return value.getTime();
-  if (typeof value === "number" && Number.isFinite(value)) {
-    return value < 1_000_000_000_000 ? value * 1000 : value;
-  }
-  if (typeof value === "string") {
-    const text = value.trim();
-    if (!text) return 0;
-    if (/^\d+$/.test(text)) {
-      const num = Number(text);
-      if (!Number.isFinite(num)) return 0;
-      return num < 1_000_000_000_000 ? num * 1000 : num;
-    }
-    const normalized = text.includes(" ") ? text.replace(" ", "T") : text;
-    const ts = dayjs(normalized).valueOf();
-    if (Number.isFinite(ts)) return ts;
-    const fallback = Date.parse(normalized);
-    return Number.isFinite(fallback) ? fallback : 0;
-  }
-  return 0;
-}
+
 
 function formatDateTime(value: any, format = "YYYY-MM-DD HH:mm:ss"): string {
   const ts = parseTimestampMs(value);
@@ -529,6 +483,7 @@ export function TaskDetailPage() {
     ],
     queryFn: async () => {
       const { start, end } = buildQueryTimeRange();
+      if (isTenant && end - start > 24 * 3_600_000) throw new Error("租户任务详情最多可查询 24 小时");
       if (!isTenant) {
         const params: Record<string, string | number> = { start, end };
         if (probeFilter !== "all") {
@@ -554,10 +509,11 @@ export function TaskDetailPage() {
       if (probeFilter !== "all") {
         logParams.probeId = probeFilter;
       }
-      const logsResp = tt
-        ? await apiGet(`/tenant/observability/logs/${tt}`, logParams)
-        : { rows: [] };
-      const rows = normalizeList(logsResp);
+      const [health, snapshots] = await Promise.all([
+        apiGet(`/tenant/tasks/${taskId}/health`, { ...logParams, byProbe: 1 }),
+        tt && showSnapshotCard ? apiGet(`/tenant/observability/logs/${tt}`, logParams) : Promise.resolve([]),
+      ]);
+      const { sampleCount: total, successCount: success, avgLatencyMs, p50, p90, p95, p99 } = health.summary;
       const taskProbeSet = new Set(
         (Array.isArray(task?.probeIds) ? task.probeIds : []).map((id: any) => Number(id)),
       );
@@ -569,10 +525,11 @@ export function TaskDetailPage() {
         }));
       return {
         task,
-        summary: buildSummaryFromRows(rows, tt),
+        summary: { total, success, failCount: total - success, failRate: total ? 100 * (total - success) / total : 0,
+          avgLatency: avgLatencyMs, p50, p90, p95, p99 },
         probes,
-        snapshots: rows,
-        series: { items: rows },
+        snapshots: normalizeList(snapshots),
+        series: { items: health.trend },
       };
     },
     enabled: !!taskId,
@@ -822,7 +779,7 @@ export function TaskDetailPage() {
             const axisLabel = Number.isFinite(axisValue)
               ? dayjs(axisValue).format("MM-DD HH:mm:ss")
               : params[0]?.axisValueLabel || "-";
-            const lines = [`<b>${axisLabel}</b>`];
+            const lines = [`<b>${escapeHTML(axisLabel)}</b>`];
             params.forEach((item: any) => {
               const rawValue = Array.isArray(item.value)
                 ? item.value[1]
@@ -834,7 +791,7 @@ export function TaskDetailPage() {
                   : isByteRateField(field)
                     ? formatByteRate(num)
                     : num.toFixed(2);
-              lines.push(`${item.marker}${item.seriesName}: ${display}`);
+              lines.push(`${safeMarker(item.marker)}${escapeHTML(item.seriesName)}: ${escapeHTML(display)}`);
             });
             return lines.join("<br/>");
           },
@@ -949,8 +906,8 @@ export function TaskDetailPage() {
                 <SelectItem value="1h">过去1小时</SelectItem>
                 <SelectItem value="6h">过去6小时</SelectItem>
                 <SelectItem value="24h">过去24小时</SelectItem>
-                <SelectItem value="7d">过去7天</SelectItem>
-                <SelectItem value="30d">过去30天</SelectItem>
+                {!isTenant && <SelectItem value="7d">过去7天</SelectItem>}
+                {!isTenant && <SelectItem value="30d">过去30天</SelectItem>}
                 <SelectItem value="custom">自定义</SelectItem>
               </SelectContent>
             </Select>
@@ -1056,7 +1013,7 @@ export function TaskDetailPage() {
           },
           {
             label: "可用率",
-            value: `${formatNumber(100 - (summary?.failRate || 0))} %`,
+            value: summary?.total ? `${formatNumber(100 - summary.failRate)} %` : "—",
           },
           { label: "拨测成功次数", value: formatCount(summary?.success) },
           { label: "拨测失败次数", value: formatCount(summary?.failCount) },

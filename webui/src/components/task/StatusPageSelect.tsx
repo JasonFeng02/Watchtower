@@ -5,24 +5,38 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { Switch } from "@/components/ui/switch";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import type { StatusGroup } from "@/pages/status/StatusPagesManagePage";
 
-export function StatusPageSelect({ enabled, ids, name, onChange }: {
+type PageChoice = { id: number; name: string; slug: string; published: boolean; tenantIdentifier?: string };
+
+export function StatusPageSelect({ enabled, ids, name, onChange, base }: {
   enabled: boolean; ids: number[]; name: string;
   onChange: (value: { enabled: boolean; ids: number[]; name: string }) => void;
+  base?: string;
 }) {
   const { isTenant } = useWorkspace();
+  const scope = base ?? (isTenant ? "/tenant" : "");
+  const delegatedTenantId = scope.startsWith("/tenants/") ? scope.slice("/tenants/".length) : undefined;
   const query = useQuery({
-    queryKey: ["status-pages", isTenant ? "tenant" : "admin"],
-    queryFn: () => apiGet<StatusGroup[]>(isTenant ? "/tenant/status-pages" : "/status-pages"),
+    queryKey: ["status-pages", delegatedTenantId ? scope : scope === "/tenant" ? "tenant" : "admin"],
+    queryFn: async () => {
+      if (delegatedTenantId) {
+        const overview = await apiGet<{ tenantPages: PageChoice[] }>("/status-pages/overview", { tenantId: delegatedTenantId });
+        return overview.tenantPages;
+      }
+      return apiGet<PageChoice[]>(scope + "/status-pages");
+    },
     enabled,
   });
   const profile = useQuery({
     queryKey: ["tenant", "profile"],
     queryFn: () => apiGet<{ identifier: string }>("/tenant/profile"),
-    enabled: enabled && isTenant,
+    enabled: enabled && scope === "/tenant",
   });
-  const pathPrefix = isTenant ? `/status/${profile.data?.identifier || "…"}/` : "/status/";
+  function publicPath(group: PageChoice) {
+    if (!group.slug) return "";
+    const identifier = group.tenantIdentifier || profile.data?.identifier || "…";
+    return scope ? `/status/${identifier}/${group.slug}` : `/status/${group.slug}`;
+  }
   return <fieldset className="space-y-3 rounded-lg border p-4">
     <div className="flex items-center justify-between"><Label htmlFor="task-status-enabled">加入状态页面</Label><Switch id="task-status-enabled" checked={enabled} onCheckedChange={(checked) => onChange({ enabled: checked, ids: checked ? ids : [], name })} /></div>
     {enabled && <>
@@ -36,7 +50,7 @@ export function StatusPageSelect({ enabled, ids, name, onChange }: {
             enabled, name, ids: checked ? [...ids, group.id] : ids.filter((id) => id !== group.id),
           })} />
           {group.name}
-          <span className="text-muted-foreground">{group.slug && pathPrefix + group.slug}{!group.published && " · 草稿"}</span>
+          <span className="break-all text-muted-foreground">{publicPath(group)}{!group.published && " · 草稿"}</span>
         </label>
       ))}</div>
     </>}

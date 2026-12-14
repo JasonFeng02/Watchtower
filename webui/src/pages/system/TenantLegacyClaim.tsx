@@ -1,3 +1,4 @@
+import { queryKeys, scopeForBase } from "@/lib/queryKeys";
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { apiGet, apiPost } from "@/lib/api";
@@ -21,8 +22,8 @@ export function TenantLegacyClaim({ tenant, close }: { tenant: Tenant; close: ()
   const qc = useQueryClient();
   const tasks = useQuery({ queryKey: ["legacy-task-candidates"], queryFn: () => apiGet<LegacyTask[]>("/tasks") });
   const base = "/tenants/" + tenant.id;
-  const probes = useQuery({ queryKey: [base, "probes"], queryFn: () => apiGet<TenantProbe[]>(base + "/probes") });
-  const options = useQuery({ queryKey: [base, "task-options"], queryFn: () => apiGet<TenantTaskOptions>(base + "/task-options") });
+  const probes = useQuery({ queryKey: queryKeys.probes.scope(scopeForBase(base)), queryFn: () => apiGet<TenantProbe[]>(base + "/probes") });
+  const options = useQuery({ queryKey: queryKeys.taskOptions.scope(scopeForBase(base)), queryFn: () => apiGet<TenantTaskOptions>(base + "/task-options") });
   const [taskId, setTaskId] = useState(0);
   const [probeIds, setProbeIds] = useState<number[]>([]);
   const [preview, setPreview] = useState<Counts | null>(null);
@@ -31,8 +32,8 @@ export function TenantLegacyClaim({ tenant, close }: { tenant: Tenant; close: ()
     onSuccess: (counts, dryRun) => {
       if (dryRun) { setPreview(counts); return; }
       qc.invalidateQueries({ queryKey: ["legacy-task-candidates"] });
-      qc.invalidateQueries({ queryKey: [base, "tasks"] });
-      qc.invalidateQueries({ queryKey: [base, "task-options"] });
+      qc.invalidateQueries({ queryKey: queryKeys.tasks.scope(scopeForBase(base)) });
+      qc.invalidateQueries({ queryKey: queryKeys.taskOptions.scope(scopeForBase(base)) });
       qc.invalidateQueries({ queryKey: ["tenants", "capacity"] });
       qc.invalidateQueries({ queryKey: ["tasks"] });
       close();

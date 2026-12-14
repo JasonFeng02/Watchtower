@@ -28,6 +28,7 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
+import { TablePagination } from "@/components/common/TablePagination";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
@@ -366,6 +367,8 @@ export function SubnetPage() {
   const qc = useQueryClient();
   const [search, setSearch] = useState("");
   const [selectedId, setSelectedId] = useState<number | null>(null);
+  const [historyPage, setHistoryPage] = useState(1);
+  const [historyPageSize, setHistoryPageSize] = useState(50);
   const [visibleCards, setVisibleCards] = useState(4);
   const [subnetDialogOpen, setSubnetDialogOpen] = useState(false);
   const [editingSubnet, setEditingSubnet] = useState<IPAMSubnet | null>(null);
@@ -436,21 +439,22 @@ export function SubnetPage() {
       }),
     enabled: ipamAuthorized && Boolean(activeSubnetId),
   });
-  const { data: rawHistory = [], isLoading: historyLoading } = useQuery({
-    queryKey: ["ipam-history", activeSubnetId],
-    queryFn: () => apiGet(`/ipam/subnets/${activeSubnetId}/history`),
+  const { data: historyData, isLoading: historyLoading } = useQuery({
+    queryKey: ["ipam-history", activeSubnetId, historyPage, historyPageSize],
+    queryFn: () =>
+      apiGet<{ items: IPAMHistory[]; total: number }>(`/ipam/subnets/${activeSubnetId}/history`, {
+        page: historyPage, pageSize: historyPageSize,
+      }),
     enabled: ipamAuthorized && Boolean(activeSubnetId),
   });
-
-  const histories = (
-    Array.isArray(rawHistory) ? rawHistory : []
-  ) as IPAMHistory[];
+  const histories = historyData?.items ?? [];
 
   const createSubnetMut = useMutation({
     mutationFn: (payload: unknown) => apiPost("/ipam/subnets", payload),
     onSuccess: (created: IPAMSubnet) => {
       toast.success("子网已创建");
       qc.invalidateQueries({ queryKey: ["ipam-subnets"] });
+      setHistoryPage(1);
       setSelectedId(created?.id ?? null);
       setSubnetDialogOpen(false);
     },
@@ -475,6 +479,7 @@ export function SubnetPage() {
       toast.success("子网已删除");
       qc.invalidateQueries({ queryKey: ["ipam-subnets"] });
       setDeleteTarget(null);
+      setHistoryPage(1);
       setSelectedId(null);
     },
     onError: (err: Error) => toast.error(`删除失败: ${err.message}`),
@@ -673,6 +678,7 @@ export function SubnetPage() {
                           active && "bg-muted",
                         )}
                         onClick={() => {
+                          setHistoryPage(1);
                           setSelectedId(subnet.id);
                           setVisibleCards(4);
                         }}
@@ -915,6 +921,21 @@ export function SubnetPage() {
                           </div>
                         )}
                       </ScrollArea>
+                      {historyData && (historyData.total > historyPageSize || historyPage > 1) && (
+                        <TablePagination
+                          className="border-t p-3"
+                          page={historyPage}
+                          pageSize={historyPageSize}
+                          total={historyData.total}
+                          totalPages={Math.max(1, Math.ceil(historyData.total / historyPageSize))}
+                          pageSizeOptions={[25, 50, 100, 200]}
+                          onPageChange={setHistoryPage}
+                          onPageSizeChange={(size) => {
+                            setHistoryPageSize(size);
+                            setHistoryPage(1);
+                          }}
+                        />
+                      )}
                     </Card>
                   </TabsContent>
                 </Tabs>

@@ -1,4 +1,6 @@
+import { queryKeys, scopeForBase } from "@/lib/queryKeys";
 import { useState } from "react";
+import { Copy } from "lucide-react";
 import { Link, useParams } from "@tanstack/react-router";
 import { useQuery } from "@tanstack/react-query";
 import { apiGet } from "@/lib/api";
@@ -11,19 +13,7 @@ import { Badge } from "@/components/ui/badge";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Table, TableHeader, TableRow, TableHead, TableCell, TableBody } from "@/components/ui/table";
 import { type TenantProbe } from "@/components/task/ProbeChoices";
-import { CreateTaskDialog } from "./CreateTaskDialog";
-
-interface TenantTask {
-  id: number;
-  name: string;
-  desc: string;
-  taskType: string;
-  mode: "Scheduled" | "OneTime";
-  cron: string;
-  enabled: boolean;
-  probeIds: number[];
-  status: string;
-}
+import { CreateTaskDialog, type TenantTask } from "./CreateTaskDialog";
 interface Run {
   dispatchKey: string;
   createdAt: string;
@@ -51,7 +41,7 @@ function TaskDetail({ id, base, probes, onClose }: {
   id: number; base: string; probes: TenantProbe[]; onClose: () => void;
 }) {
   const path = base + "/tasks/" + id;
-  const queryKey = [base, "tasks", id];
+  const queryKey = queryKeys.tasks.detail(scopeForBase(base), id);
   const task = useQuery({ queryKey, queryFn: () => apiGet<TenantTask>(path), refetchInterval: 15_000 });
   const runs = useQuery({
     queryKey: [...queryKey, "runs"], queryFn: () => apiGet<Run[]>(path + "/runs"),
@@ -121,15 +111,16 @@ function TaskDetail({ id, base, probes, onClose }: {
 }
 
 function TaskWorkspace({ base, tenantId, canCreate, mode }: { mode?: TenantTask["mode"]; base: string; tenantId?: string; canCreate: boolean }) {
-  const [createOpen, setCreateOpen] = useState(false);
+  const [draft, setDraft] = useState<"new" | TenantTask | null>(null);
   const [detail, setDetail] = useState<number | null>(null);
-  const tasks = useQuery({ queryKey: [base, "tasks"], queryFn: () => apiGet<TenantTask[]>(base + "/tasks"), refetchInterval: 15_000 });
-  const probes = useQuery({ queryKey: [base, "probes"], queryFn: () => apiGet<TenantProbe[]>(base + "/probes"), refetchInterval: 30_000 });
+  const tasks = useQuery({ queryKey: queryKeys.tasks.scope(scopeForBase(base)), queryFn: () => apiGet<TenantTask[]>(base + "/tasks"), refetchInterval: 15_000 });
+  const probes = useQuery({ queryKey: queryKeys.probes.scope(scopeForBase(base)), queryFn: () => apiGet<TenantProbe[]>(base + "/probes"), refetchInterval: 30_000 });
   const options = useQuery({
-    queryKey: [base, "task-options"], queryFn: () => apiGet<TenantTaskOptions>(base + "/task-options"), refetchInterval: 30_000,
+    queryKey: queryKeys.taskOptions.scope(scopeForBase(base)), queryFn: () => apiGet<TenantTaskOptions>(base + "/task-options"), refetchInterval: 30_000,
   });
   const visibleTasks = tasks.data?.filter(task => !mode || task.mode === mode);
   const canAddTask = options.data && options.data.usedTasks < options.data.limits.maxTasks;
+  const createDisabled = probes.isLoading || !!probes.error || !canAddTask;
   return (
     <div className="page-shell">
       <div className="page-header">
@@ -140,7 +131,7 @@ function TaskWorkspace({ base, tenantId, canCreate, mode }: { mode?: TenantTask[
             {canCreate && !canAddTask && " · 任务名额已用完"}
           </p>}
         </div>
-        {canCreate && <Button onClick={() => setCreateOpen(true)} disabled={probes.isLoading || !!probes.error || !canAddTask}>新建任务</Button>}
+        {canCreate && <Button onClick={() => setDraft("new")} disabled={createDisabled}>新建任务</Button>}
       </div>
       {probes.error && <p role="alert" className="text-destructive">{probes.error.message}</p>}
       {options.error && <p role="alert" className="text-destructive">无法读取租户额度 · {options.error.message}</p>}
@@ -156,12 +147,17 @@ function TaskWorkspace({ base, tenantId, canCreate, mode }: { mode?: TenantTask[
               <TableCell>{task.mode === "OneTime" ? "单次" : "定时"}</TableCell><TableCell>{statusLabel(task.status)}</TableCell>
               <TableCell><div className="flex gap-2">
                 <Button size="sm" variant="outline" onClick={() => setDetail(task.id)}>运行详情</Button>
+                {canCreate && <Button
+                  size="icon-sm" variant="ghost" title="复制任务" aria-label={"复制任务 " + task.name}
+                  disabled={createDisabled} onClick={() => setDraft(task)}
+                ><Copy aria-hidden="true" /></Button>}
               </div></TableCell>
             </TableRow>)}
           </TableBody>
         </Table>
       </div>
-      {createOpen && options.data && <CreateTaskDialog fixedMode={mode} base={base} probes={probes.data || []} options={options.data} onClose={() => setCreateOpen(false)} />}
+      {draft && options.data && <CreateTaskDialog fixedMode={mode} source={draft === "new" ? undefined : draft}
+        base={base} probes={probes.data || []} options={options.data} onClose={() => setDraft(null)} />}
       {detail && <TaskDetail id={detail} base={base} probes={probes.data || []} onClose={() => setDetail(null)} />}
     </div>
   );

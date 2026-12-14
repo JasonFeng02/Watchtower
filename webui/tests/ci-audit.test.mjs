@@ -45,6 +45,9 @@ const scenarios = [
   { name: 'blocks an unclassified audit endpoint error immediately', failures: ['npm error audit endpoint returned an error'], status: 1, calls: 1 },
   { name: 'recovers from a bulk advisory request timeout', failures: [timeout], status: 0, calls: 2 },
   { name: 'recovers when the bulk advisory endpoint exceeds the fetch timeout', failures: [requestTimeout], status: 0, calls: 2 },
+  { name: 'recovers on the last attempt after two bulk request timeouts', failures: [requestTimeout, requestTimeout], status: 0, calls: 3 },
+  { name: 'reports an incomplete audit after three bulk request timeouts', failures: [requestTimeout, requestTimeout, requestTimeout], status: 1, calls: 3, incomplete: true },
+  { name: 'blocks a high severity finding after two bulk request timeouts', failures: [requestTimeout, requestTimeout, vulnerability], status: 1, calls: 3 },
   { name: 'blocks after three bulk advisory request timeouts', failures: [timeout, timeout, timeout], status: 1, calls: 3 },
   { name: 'blocks a bulk advisory 400 Invalid package tree immediately', failures: [invalidTree], status: 1, calls: 1 },
   { name: 'recovers from a disconnect before the registry TLS handshake', failures: [tlsDisconnect], status: 0, calls: 2 },
@@ -57,7 +60,7 @@ const scenarios = [
   { name: 'blocks permanent registry authorization errors immediately', failures: [denied], status: 1, calls: 1 },
 ];
 
-for (const { name, failures, status, calls } of scenarios) {
+for (const { name, failures, status, calls, incomplete } of scenarios) {
   test(name, async (t) => {
     const dir = await mkdtemp(join(tmpdir(), 'watchtower-ci-audit-'));
     t.after(() => rm(dir, { recursive: true, force: true }));
@@ -79,7 +82,8 @@ if [ -f "$fixture.stdout" ] || [ -f "$fixture.stderr" ]; then
 fi
 echo 'found 0 vulnerabilities'
 `, { mode: 0o755 });
-    await writeFile(join(dir, 'sleep'), '#!/bin/sh\nexit 0\n', { mode: 0o755 });
+    await writeFile(join(dir, 'delays'), '');
+    await writeFile(join(dir, 'sleep'), '#!/bin/sh\necho "$1" >> "$AUDIT_TEST_DIR/delays"\n', { mode: 0o755 });
 
     const result = spawnSync('sh', ['scripts/ci-audit.sh'], {
       cwd: new URL('../', import.meta.url),
@@ -96,10 +100,15 @@ echo 'found 0 vulnerabilities'
     assert.equal(result.status, status, output);
     const invocations = (await readFile(join(dir, 'calls'), 'utf8')).trim().split('\n');
     assert.equal(invocations.length, calls, output);
-    for (const invocation of invocations) {
+    const delays = (await readFile(join(dir, 'delays'), 'utf8')).split('\n').filter(Boolean);
+    assert.deepEqual(delays, ['5', '10'].slice(0, calls - 1), output);
+    if (incomplete) assert.match(result.stderr, /npm audit could not complete after 3 registry request failures/);
+    if (status === 0 || failures.includes(vulnerability)) assert.doesNotMatch(result.stderr, /npm audit could not complete/);
+    for (const [index, invocation] of invocations.entries()) {
       const [command, ...args] = invocation.split(' ');
       assert.equal(command, 'audit');
       assert.deepEqual(args.filter(arg => arg.startsWith('--audit-level')), ['--audit-level=high']);
+      assert.deepEqual(args.filter(arg => arg.startsWith('--fetch-timeout')), [`--fetch-timeout=${[30000, 60000, 120000][index]}`]);
     }
     for (const fixture of fixtures) {
       if (fixture.stdout) assert.ok(result.stdout.includes(fixture.stdout), output);

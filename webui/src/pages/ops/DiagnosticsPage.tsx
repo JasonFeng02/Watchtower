@@ -7,10 +7,11 @@ import {
   Search,
   ServerCog,
 } from "lucide-react";
-import { useEffect, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 import { toast } from "sonner";
 
-import { apiGet, apiPost } from "@/lib/api";
+import { useDispatchResults, type DispatchRun } from "@/hooks/use-dispatch-results";
+import { apiGet, apiPost, apiResponse } from "@/lib/api";
 import { formatDateTime } from "@/lib/frontend-utils";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -35,7 +36,7 @@ import {
 } from "@/components/ui/table";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 
-const API_BASE = (import.meta as any).env.VITE_API_BASE || "/api/v1";
+
 
 function statusBadge(status: string) {
   const normalized = String(status || "").toLowerCase();
@@ -63,15 +64,8 @@ function downloadBlob(blob: Blob, filename: string) {
 }
 
 async function exportDiagnosticBundle(targetType: string, targetId: string) {
-  const headers: Record<string, string> = {
-    "Content-Type": "application/json",
-  };
-  const token = localStorage.getItem("wt_token");
-  if (token) headers.Authorization = `Bearer ${token}`;
-
-  const res = await fetch(`${API_BASE}/diagnostics/export`, {
+  const res = await apiResponse("/diagnostics/export", {
     method: "POST",
-    headers,
     body: JSON.stringify({
       targetType,
       id: targetType === "system" ? 0 : Number(targetId || 0),
@@ -97,9 +91,8 @@ export function DiagnosticsPage() {
   const [target, setTarget] = useState("");
   const [timeout, setTimeoutValue] = useState("10");
   const [selectedProbeIds, setSelectedProbeIds] = useState<number[]>([]);
-  const [dispatchKey, setDispatchKey] = useState("");
-  const [expectedResultCount, setExpectedResultCount] = useState(0);
-  const [resultsComplete, setResultsComplete] = useState(false);
+  const [run, setRun] = useState<DispatchRun | null>(null);
+  const results = useDispatchResults(run);
 
   const { data: probes = [] } = useQuery({
     queryKey: ["diagnostics-probes"],
@@ -109,13 +102,6 @@ export function DiagnosticsPage() {
     queryKey: ["diagnostics-tasks"],
     queryFn: () => apiGet("/tasks"),
   });
-  const { data: results = [], isFetching: resultsFetching } = useQuery({
-    queryKey: ["diagnostics-results", dispatchKey],
-    queryFn: () => apiGet(`/tasks/onetime/results/${dispatchKey}`),
-    enabled: !!dispatchKey,
-    refetchInterval: dispatchKey && !resultsComplete ? 3000 : false,
-  });
-
   const runMut = useMutation({
     mutationFn: () =>
       targetType === "system"
@@ -138,25 +124,23 @@ export function DiagnosticsPage() {
   });
 
   const dispatchMut = useMutation({
-    mutationFn: () =>
+    mutationFn: (probeIds: number[]) =>
       apiPost("/diagnostics/dispatch", {
         taskType,
         target,
         timeout: Number(timeout) || 10,
-        probeIds: selectedProbeIds,
+        probeIds,
       }),
-    onSuccess: (data: any) => {
+    onSuccess: (data, probeIds) => {
       toast.success("诊断任务已下发");
-      setDispatchKey(data?.dispatchKey || "");
-      setExpectedResultCount(Number(data?.dispatched) || selectedProbeIds.length);
-      setResultsComplete(false);
+      setRun({ key: data.dispatchKey, probeIds });
     },
     onError: (err: any) => toast.error(err?.message || "诊断下发失败"),
   });
 
   const probeRows = Array.isArray(probes) ? probes : [];
   const taskRows = Array.isArray(tasks) ? tasks : [];
-  const resultRows = Array.isArray(results) ? results : [];
+  const resultRows = results.data ?? [];
   const checks = Array.isArray(report?.checks) ? report.checks : [];
   const passCount = checks.filter((item: any) => item.status === "pass").length;
   const warningCount = checks.filter(
@@ -172,17 +156,6 @@ export function DiagnosticsPage() {
     }
     return "系统";
   }, [probeRows, targetId, targetType, taskRows]);
-
-  useEffect(() => {
-    if (!dispatchKey || expectedResultCount <= 0) {
-      setResultsComplete(false);
-      return;
-    }
-    setResultsComplete(
-      resultRows.length >= expectedResultCount &&
-        resultRows.every((row: any) => row?.raw),
-    );
-  }, [dispatchKey, expectedResultCount, resultRows]);
 
   const toggleProbe = (id: number, checked: boolean) => {
     setSelectedProbeIds((prev) => {
@@ -435,7 +408,7 @@ export function DiagnosticsPage() {
                     selectedProbeIds.length === 0 ||
                     dispatchMut.isPending
                   }
-                  onClick={() => dispatchMut.mutate()}
+                  onClick={() => dispatchMut.mutate(selectedProbeIds)}
                 >
                   {dispatchMut.isPending ? (
                     <Loader2 className="mr-2 h-4 w-4 animate-spin" />
@@ -485,10 +458,16 @@ export function DiagnosticsPage() {
           <Card className="overflow-hidden">
             <CardHeader className="flex flex-row items-center justify-between">
               <CardTitle className="text-base">快捷探测结果</CardTitle>
-              {resultsFetching ? (
+              {results.isFetching ? (
                 <Search className="h-4 w-4 animate-pulse text-muted-foreground" />
               ) : null}
             </CardHeader>
+            {(results.timedOut || results.isError) && (
+              <div role="status" className="flex items-center justify-between px-6 pb-3 text-sm">
+                {results.isError ? results.error.message : "已等待 5 分钟，可手动刷新查看迟到的结果。"}
+                <Button variant="outline" disabled={results.isFetching} onClick={() => results.refetch()}>刷新结果</Button>
+              </div>
+            )}
             <Table>
               <TableHeader>
                 <TableRow>
@@ -500,7 +479,7 @@ export function DiagnosticsPage() {
                 </TableRow>
               </TableHeader>
               <TableBody>
-                {!dispatchKey ? (
+                {!run ? (
                   <TableRow>
                     <TableCell
                       colSpan={5}
@@ -515,19 +494,19 @@ export function DiagnosticsPage() {
                       colSpan={5}
                       className="h-24 text-center text-muted-foreground"
                     >
-                      等待探针回传结果
+                      {results.timedOut ? "尚未收到探针结果" : "等待探针回传结果"}
                     </TableCell>
                   </TableRow>
                 ) : (
-                  resultRows.map((row: any) => (
-                    <TableRow key={row.id}>
+                  resultRows.map((row) => (
+                    <TableRow key={row.probeId}>
                       <TableCell>{row.probeId}</TableCell>
                       <TableCell>{row.dispatchId}</TableCell>
                       <TableCell>
                         {row.finishedAt || row.updatedAt || "-"}
                       </TableCell>
                       <TableCell>
-                        {row.status === "finished" ? "已完成" : "已下发"}
+                        {row.status === "finished" ? "已完成" : row.status === "failed" ? "下发失败" : "已下发"}
                       </TableCell>
                       <TableCell className="max-w-[420px] truncate">
                         {row.raw ? (
@@ -538,7 +517,7 @@ export function DiagnosticsPage() {
                           </span>
                         ) : (
                           <span className="text-muted-foreground">
-                            等待指标入库
+                            {row.status === "failed" ? "下发失败" : "等待指标入库"}
                           </span>
                         )}
                       </TableCell>

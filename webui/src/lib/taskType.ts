@@ -96,3 +96,7 @@ export function pluginTaskOptions(policyData: any): TaskTypeOption[] {
 export function taskTypeOptions(policyData?: any): TaskTypeOption[] {
   return [...BUILTIN_TASK_TYPE_OPTIONS, ...pluginTaskOptions(policyData)];
 }
+
+export function usesBoundProbes(task: { tenantId?: number; schedulePolicy?: { mode?: string } }) {
+  return Number(task.tenantId) > 0 || (task.schedulePolicy?.mode || "bound") === "bound";
+}

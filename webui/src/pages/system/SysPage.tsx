@@ -1,3 +1,4 @@
+import { parseTimestampMs } from "@/lib/data-utils";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import {
@@ -39,9 +40,9 @@ import {
   TableHeader as UITableHeader,
   TableRow,
 } from "@/components/ui/table";
-import { api, apiGet, apiPost, apiPut } from "@/lib/api";
+import { api, apiResponse, apiGet, apiPost, apiPut } from "@/lib/api";
 import { toast } from "sonner";
-import { useEffect, useState, type ChangeEvent } from "react";
+import { useState, type ChangeEvent } from "react";
 import dayjs from "dayjs";
 import {
   Server,
@@ -60,25 +61,7 @@ import {
   AlertTriangle,
 } from "lucide-react";
 
-function parseTimestampMs(value: unknown): number {
-  if (value instanceof Date) return value.getTime();
-  if (typeof value === "number" && Number.isFinite(value)) {
-    return value < 1_000_000_000_000 ? value * 1000 : value;
-  }
-  if (typeof value === "string") {
-    const text = value.trim();
-    if (!text) return 0;
-    if (/^\d+$/.test(text)) {
-      const num = Number(text);
-      if (!Number.isFinite(num)) return 0;
-      return num < 1_000_000_000_000 ? num * 1000 : num;
-    }
-    const normalized = text.includes(" ") ? text.replace(" ", "T") : text;
-    const parsed = dayjs(normalized).valueOf();
-    if (Number.isFinite(parsed)) return parsed;
-  }
-  return 0;
-}
+
 
 function formatDateTime(value: unknown): string {
   const ts = parseTimestampMs(value);
@@ -265,15 +248,114 @@ function licenseBadgeVariant(
   }
 }
 
-export function SysPage() {
-  const { t } = useTranslation();
-  const qc = useQueryClient();
+function SystemHardware() {
   const { data: sysInfo } = useQuery({
     queryKey: ["sysInfo"],
     queryFn: () => apiGet("/sys/monitor"),
     refetchInterval: 5000,
   });
 
+  const formatPercent = (value?: number) => `${Number(value || 0).toFixed(1)}%`;
+  const formatGB = (value?: number) =>
+    `${(Number(value || 0) / 1024 / 1024 / 1024).toFixed(2)} GB`;
+
+  return (
+    <section className="space-y-4">
+      <h3 className="text-lg font-semibold tracking-tight">硬件信息</h3>
+      <div className="grid gap-4 md:grid-cols-4">
+        <Card>
+          <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
+            <CardTitle className="text-sm font-medium">CPU 使用率</CardTitle>
+            <Cpu className="h-4 w-4 text-muted-foreground" />
+          </CardHeader>
+          <CardContent>
+            <div className="text-2xl font-bold">
+              {formatPercent(sysInfo?.cpu?.usage)}
+            </div>
+            <p
+              className="text-xs text-muted-foreground mt-1 truncate"
+              title={sysInfo?.cpu?.model || "未知型号"}
+            >
+              {sysInfo?.cpu?.model || "未知型号"}
+            </p>
+            <p className="text-xs text-muted-foreground mt-1">
+              物理核心 {sysInfo?.cpu?.physicalCores ?? "-"} / 逻辑核心{" "}
+              {sysInfo?.cpu?.logicalCores ?? sysInfo?.cpu?.cores ?? "-"}
+            </p>
+            <Progress value={sysInfo?.cpu?.usage || 0} className="h-2 mt-3" />
+          </CardContent>
+        </Card>
+
+        <Card>
+          <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
+            <CardTitle className="text-sm font-medium">内存使用率</CardTitle>
+            <MemoryStick className="h-4 w-4 text-muted-foreground" />
+          </CardHeader>
+          <CardContent>
+            <div className="text-2xl font-bold">
+              {formatPercent(sysInfo?.memory?.usagePercent)}
+            </div>
+            <p className="text-xs text-muted-foreground mt-1">
+              {formatGB(sysInfo?.memory?.used)} /{" "}
+              {formatGB(sysInfo?.memory?.total)}
+            </p>
+            <Progress
+              value={sysInfo?.memory?.usagePercent || 0}
+              className="h-2 mt-3"
+            />
+          </CardContent>
+        </Card>
+
+        <Card>
+          <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
+            <CardTitle className="text-sm font-medium">
+              磁盘使用率 (/)
+            </CardTitle>
+            <HardDrive className="h-4 w-4 text-muted-foreground" />
+          </CardHeader>
+          <CardContent>
+            <div className="text-2xl font-bold">
+              {formatPercent(sysInfo?.disk?.usagePercent)}
+            </div>
+            <p className="text-xs text-muted-foreground mt-1">
+              {formatGB(sysInfo?.disk?.used)} /{" "}
+              {formatGB(sysInfo?.disk?.total)}
+            </p>
+            <Progress
+              value={sysInfo?.disk?.usagePercent || 0}
+              className="h-2 mt-3"
+            />
+          </CardContent>
+        </Card>
+
+        <Card>
+          <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
+            <CardTitle className="text-sm font-medium">运行与版本</CardTitle>
+            <Clock className="h-4 w-4 text-muted-foreground" />
+          </CardHeader>
+          <CardContent>
+            <div className="text-2xl font-bold">
+              {sysInfo?.uptime
+                ? `${Math.floor(sysInfo.uptime / 86400)}天 ${Math.floor((sysInfo.uptime % 86400) / 3600)}小时`
+                : "-"}
+            </div>
+            <p className="text-xs text-muted-foreground mt-1">
+              版本: v{sysInfo?.version || "-"} (
+              {sysInfo?.gitHash?.substring(0, 7) || "unknown"})
+            </p>
+            <p className="text-xs text-muted-foreground mt-1">
+              构建时间: {formatDateTime(sysInfo?.buildTime)}
+            </p>
+          </CardContent>
+        </Card>
+      </div>
+    </section>
+  );
+}
+
+export function SysPage() {
+  const { t } = useTranslation();
+  const qc = useQueryClient();
   const { data: licenseInfo, refetch: refetchLicense } = useQuery({
     queryKey: ["licenseInfo"],
     queryFn: () =>
@@ -291,11 +373,13 @@ export function SysPage() {
     retry: false,
   });
 
-  const [isConfigOpen, setIsConfigOpen] = useState(false);
+  const [configDraft, setConfigDraft] = useState<{
+    server_base_url: string;
+    nats_url: string;
+    probe_offline_seconds: string;
+  } | null>(null);
+  const [savingConfig, setSavingConfig] = useState(false);
   const [isLicenseOpen, setIsLicenseOpen] = useState(false);
-  const [serverUrl, setServerUrl] = useState("");
-  const [natsUrl, setNatsUrl] = useState("");
-  const [probeOfflineSeconds, setProbeOfflineSeconds] = useState("180");
   const [licensePem, setLicensePem] = useState("");
   const [licenseFileName, setLicenseFileName] = useState("");
   const [isInstallingLicense, setIsInstallingLicense] = useState(false);
@@ -328,13 +412,14 @@ export function SysPage() {
     refetchInterval: isUpgradeStatusOpen && selectedBatchId ? 5000 : false,
   });
 
-  useEffect(() => {
-    if (licenseInfo) {
-      setServerUrl(licenseInfo.server_base_url || "");
-      setNatsUrl(licenseInfo.nats_url || "");
-      setProbeOfflineSeconds(String(licenseInfo.probe_offline_seconds || 180));
-    }
-  }, [licenseInfo]);
+  const openConfig = () => {
+    if (!licenseInfo) return;
+    setConfigDraft({
+      server_base_url: licenseInfo.server_base_url ?? "",
+      nats_url: licenseInfo.nats_url ?? "",
+      probe_offline_seconds: String(licenseInfo.probe_offline_seconds ?? 180),
+    });
+  };
 
   const resetLicenseUploadState = () => {
     setLicensePem("");
@@ -429,23 +514,28 @@ export function SysPage() {
   };
 
   const handleSaveConfigs = async () => {
-    const offlineSeconds = Number(probeOfflineSeconds || 0);
-    if (!Number.isInteger(offlineSeconds) || offlineSeconds <= 0) {
+    if (!configDraft || savingConfig) return;
+    const offlineSeconds = Number(configDraft.probe_offline_seconds);
+    if (!Number.isSafeInteger(offlineSeconds) || offlineSeconds <= 0) {
       toast.error("探针离线判定秒数必须是大于 0 的整数");
       return;
     }
+    setSavingConfig(true);
     try {
-      await apiPut("/sys/config", { key: "server_base_url", value: serverUrl });
-      await apiPut("/sys/config", { key: "nats_url", value: natsUrl });
       await apiPut("/sys/config", {
-        key: "probe_offline_seconds",
-        value: String(offlineSeconds),
+        values: {
+          server_base_url: configDraft.server_base_url.trim(),
+          nats_url: configDraft.nats_url.trim(),
+          probe_offline_seconds: String(offlineSeconds),
+        },
       });
+      await refetchLicense();
+      setConfigDraft(null);
       toast.success("系统配置更新成功");
-      setIsConfigOpen(false);
-      refetchLicense();
-    } catch (e: any) {
-      toast.error(`保存失败：${e.response?.data?.message || e.message}`);
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "保存配置失败");
+    } finally {
+      setSavingConfig(false);
     }
   };
 
@@ -462,22 +552,7 @@ export function SysPage() {
 
     setUploadProgress(10);
     try {
-      const token = localStorage.getItem("wt_token");
-      const API_BASE = (import.meta as any).env.VITE_API_BASE || "/api/v1";
-
-      const res = await fetch(`${API_BASE}/prober/upload`, {
-        method: "POST",
-        headers: {
-          Authorization: token ? `Bearer ${token}` : "",
-        },
-        body: formData,
-      });
-
-      if (!res.ok) {
-        const err = await res.json();
-        throw new Error(err.message || "上传失败");
-      }
-
+      await api("/prober/upload", { method: "POST", body: formData });
       setUploadProgress(100);
       toast.success("OTA 包上传并解析成功");
       setTimeout(() => setUploadProgress(0), 1000);
@@ -549,14 +624,7 @@ export function SysPage() {
     if (isExportingConfig) return;
     setIsExportingConfig(true);
     try {
-      const token = localStorage.getItem("wt_token");
-      const API_BASE = (import.meta as any).env.VITE_API_BASE || "/api/v1";
-      const res = await fetch(`${API_BASE}/sys/config/export`, {
-        method: "GET",
-        headers: {
-          ...(token ? { Authorization: `Bearer ${token}` } : {}),
-        },
-      });
+      const res = await apiResponse("/sys/config/export");
       if (!res.ok) {
         throw new Error(`导出失败（HTTP ${res.status}）`);
       }
@@ -657,106 +725,13 @@ export function SysPage() {
     (currentLicense?.invalidTasks?.length || 0) +
     (currentLicense?.invalidBindings?.length || 0);
 
-  const formatPercent = (value?: number) => `${Number(value || 0).toFixed(1)}%`;
-  const formatGB = (value?: number) =>
-    `${(Number(value || 0) / 1024 / 1024 / 1024).toFixed(2)} GB`;
-
   return (
     <div className="page-shell">
       <div className="page-header">
         <h2 className="page-title">系统管理</h2>
       </div>
 
-      <section className="space-y-4">
-        <h3 className="text-lg font-semibold tracking-tight">硬件信息</h3>
-        <div className="grid gap-4 md:grid-cols-4">
-          <Card>
-            <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-              <CardTitle className="text-sm font-medium">CPU 使用率</CardTitle>
-              <Cpu className="h-4 w-4 text-muted-foreground" />
-            </CardHeader>
-            <CardContent>
-              <div className="text-2xl font-bold">
-                {formatPercent(sysInfo?.cpu?.usage)}
-              </div>
-              <p
-                className="text-xs text-muted-foreground mt-1 truncate"
-                title={sysInfo?.cpu?.model || "未知型号"}
-              >
-                {sysInfo?.cpu?.model || "未知型号"}
-              </p>
-              <p className="text-xs text-muted-foreground mt-1">
-                物理核心 {sysInfo?.cpu?.physicalCores ?? "-"} / 逻辑核心{" "}
-                {sysInfo?.cpu?.logicalCores ?? sysInfo?.cpu?.cores ?? "-"}
-              </p>
-              <Progress value={sysInfo?.cpu?.usage || 0} className="h-2 mt-3" />
-            </CardContent>
-          </Card>
-
-          <Card>
-            <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-              <CardTitle className="text-sm font-medium">内存使用率</CardTitle>
-              <MemoryStick className="h-4 w-4 text-muted-foreground" />
-            </CardHeader>
-            <CardContent>
-              <div className="text-2xl font-bold">
-                {formatPercent(sysInfo?.memory?.usagePercent)}
-              </div>
-              <p className="text-xs text-muted-foreground mt-1">
-                {formatGB(sysInfo?.memory?.used)} /{" "}
-                {formatGB(sysInfo?.memory?.total)}
-              </p>
-              <Progress
-                value={sysInfo?.memory?.usagePercent || 0}
-                className="h-2 mt-3"
-              />
-            </CardContent>
-          </Card>
-
-          <Card>
-            <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-              <CardTitle className="text-sm font-medium">
-                磁盘使用率 (/)
-              </CardTitle>
-              <HardDrive className="h-4 w-4 text-muted-foreground" />
-            </CardHeader>
-            <CardContent>
-              <div className="text-2xl font-bold">
-                {formatPercent(sysInfo?.disk?.usagePercent)}
-              </div>
-              <p className="text-xs text-muted-foreground mt-1">
-                {formatGB(sysInfo?.disk?.used)} /{" "}
-                {formatGB(sysInfo?.disk?.total)}
-              </p>
-              <Progress
-                value={sysInfo?.disk?.usagePercent || 0}
-                className="h-2 mt-3"
-              />
-            </CardContent>
-          </Card>
-
-          <Card>
-            <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-              <CardTitle className="text-sm font-medium">运行与版本</CardTitle>
-              <Clock className="h-4 w-4 text-muted-foreground" />
-            </CardHeader>
-            <CardContent>
-              <div className="text-2xl font-bold">
-                {sysInfo?.uptime
-                  ? `${Math.floor(sysInfo.uptime / 86400)}天 ${Math.floor((sysInfo.uptime % 86400) / 3600)}小时`
-                  : "-"}
-              </div>
-              <p className="text-xs text-muted-foreground mt-1">
-                版本: v{sysInfo?.version || "-"} (
-                {sysInfo?.gitHash?.substring(0, 7) || "unknown"})
-              </p>
-              <p className="text-xs text-muted-foreground mt-1">
-                构建时间: {formatDateTime(sysInfo?.buildTime)}
-              </p>
-            </CardContent>
-          </Card>
-        </div>
-      </section>
+      <SystemHardware />
 
       <section className="space-y-4">
         <h3 className="text-lg font-semibold tracking-tight">探针 OTA</h3>
@@ -1104,7 +1079,8 @@ export function SysPage() {
               <CardDescription>维护服务端 API 地址与 NATS 地址</CardDescription>
             </div>
             <Button
-              onClick={() => setIsConfigOpen(true)}
+              disabled={!licenseInfo}
+              onClick={openConfig}
               variant="outline"
               className="w-full sm:w-auto"
             >
@@ -1115,19 +1091,19 @@ export function SysPage() {
             <p>
               服务地址:{" "}
               <code className="ml-1 text-xs bg-muted px-2 py-1 rounded">
-                {serverUrl || "未配置"}
+                {licenseInfo?.server_base_url || "未配置"}
               </code>
             </p>
             <p>
               NATS 地址:{" "}
               <code className="ml-1 text-xs bg-muted px-2 py-1 rounded">
-                {natsUrl || "未配置"}
+                {licenseInfo?.nats_url || "未配置"}
               </code>
             </p>
             <p>
               探针离线判定:{" "}
               <code className="ml-1 text-xs bg-muted px-2 py-1 rounded">
-                {probeOfflineSeconds || "180"}s
+                {licenseInfo?.probe_offline_seconds ?? 180}s
               </code>
             </p>
           </CardContent>
@@ -1182,7 +1158,7 @@ export function SysPage() {
 
       <IpDatabaseCard />
 
-      <Dialog open={isConfigOpen} onOpenChange={setIsConfigOpen}>
+      <Dialog open={!!configDraft} onOpenChange={open => { if (!open && !savingConfig) setConfigDraft(null); }}>
         <DialogContent>
           <DialogHeader>
             <DialogTitle>系统配置</DialogTitle>
@@ -1194,16 +1170,18 @@ export function SysPage() {
             <div className="space-y-2">
               <Label>服务端 API 地址</Label>
               <Input
-                value={serverUrl}
-                onChange={(e) => setServerUrl(e.target.value)}
+                disabled={savingConfig}
+                value={configDraft?.server_base_url ?? ""}
+                onChange={(e) => configDraft && setConfigDraft({ ...configDraft, server_base_url: e.target.value })}
                 placeholder="https://api.example.com/api/v1"
               />
             </div>
             <div className="space-y-2">
               <Label>NATS 地址</Label>
               <Input
-                value={natsUrl}
-                onChange={(e) => setNatsUrl(e.target.value)}
+                disabled={savingConfig}
+                value={configDraft?.nats_url ?? ""}
+                onChange={(e) => configDraft && setConfigDraft({ ...configDraft, nats_url: e.target.value })}
                 placeholder="nats://localhost:4222"
               />
             </div>
@@ -1213,17 +1191,18 @@ export function SysPage() {
                 type="number"
                 min={1}
                 step={1}
-                value={probeOfflineSeconds}
-                onChange={(e) => setProbeOfflineSeconds(e.target.value)}
+                disabled={savingConfig}
+                value={configDraft?.probe_offline_seconds ?? ""}
+                onChange={(e) => configDraft && setConfigDraft({ ...configDraft, probe_offline_seconds: e.target.value })}
                 placeholder="180"
               />
             </div>
           </div>
           <DialogFooter>
-            <Button variant="outline" onClick={() => setIsConfigOpen(false)}>
+            <Button variant="outline" disabled={savingConfig} onClick={() => setConfigDraft(null)}>
               取消
             </Button>
-            <Button onClick={handleSaveConfigs}>保存配置</Button>
+            <Button disabled={savingConfig} onClick={handleSaveConfigs}>{savingConfig ? "正在保存…" : "保存配置"}</Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>

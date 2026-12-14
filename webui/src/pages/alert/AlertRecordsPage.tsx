@@ -115,14 +115,14 @@ function getAlertObjectName(
 function DataIDBubble({
   measurement,
   taskId,
-  taskProbeId,
+  dispatchId,
   probeId,
   timestamp,
   dataId,
 }: {
   measurement?: string;
   taskId?: string | number;
-  taskProbeId?: string | number;
+  dispatchId?: string | number;
   probeId?: string | number;
   timestamp?: string | number;
   dataId?: string;
@@ -149,11 +149,11 @@ function DataIDBubble({
         params.taskId = Number(taskId);
       }
       if (
-        taskProbeId !== undefined &&
-        taskProbeId !== null &&
-        String(taskProbeId).trim() !== ""
+        dispatchId !== undefined &&
+        dispatchId !== null &&
+        String(dispatchId).trim() !== ""
       ) {
-        params.taskProbeId = Number(taskProbeId);
+        params.dispatchId = Number(dispatchId);
       }
       if (
         probeId !== undefined &&
@@ -412,7 +412,7 @@ export function AlertRecordsPage() {
                   <TableHead>策略ID</TableHead>
                   <TableHead>探针</TableHead>
                   <TableHead>维度</TableHead>
-                  <TableHead>任务探针</TableHead>
+                  <TableHead>下发批次</TableHead>
                   <TableHead>规则</TableHead>
                   <TableHead>级别</TableHead>
                   <TableHead>状态</TableHead>
@@ -494,7 +494,7 @@ export function AlertRecordsPage() {
                         ).join(", ") || "-"}
                       </TableCell>
                       <TableCell className="font-mono text-xs text-muted-foreground">
-                        {isTaskRelatedAlert(a) ? (a.taskProbeId ?? "-") : "-"}
+                        {isTaskRelatedAlert(a) && Number(a.dispatchId) ? a.dispatchId : "-"}
                       </TableCell>
                       <TableCell>
                         {isTenant ? (
@@ -550,7 +550,7 @@ export function AlertRecordsPage() {
                           <DataIDBubble
                             measurement={a.measurement}
                             taskId={a.taskId}
-                            taskProbeId={a.taskProbeId}
+                            dispatchId={a.dispatchId}
                             probeId={a.probeId}
                             timestamp={a.timestamp}
                             dataId={a.dataId}

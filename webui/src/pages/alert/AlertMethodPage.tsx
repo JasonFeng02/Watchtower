@@ -54,7 +54,6 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
-import { Textarea } from "@/components/ui/textarea";
 import {
   Tooltip,
   TooltipContent,
@@ -127,7 +126,7 @@ const DEFAULT_ACTION_FORM: ActionFormState = {
   botToken: "",
   chatId: "",
   msgType: "markdown",
-  headersJson: "{}",
+  headersJson: "",
 
   network: "udp",
   address: "",
@@ -174,7 +173,7 @@ function buildActionPayload(form: ActionFormState) {
       config = {
         webhook: form.webhook.trim(),
         method: form.method.trim() || "POST",
-        headers: headersParsed.value || {},
+        ...(form.headersJson.trim() && { headers: headersParsed.value }),
       };
       payload.webhook = config.webhook;
       payload.method = config.method;
@@ -257,14 +256,14 @@ function actionToForm(item: any): ActionFormState {
     rateLimitSeconds: String(item?.rateLimitSeconds ?? 300),
     tagFilterInput: arrayToCsv(item?.tagFilter || []),
 
-    webhook: cfg?.webhook || "",
+    webhook: "",
     method: cfg?.method || "POST",
-    secret: cfg?.secret || "",
+    secret: "",
 
-    botToken: cfg?.botToken || "",
-    chatId: cfg?.chatId || "",
+    botToken: "",
+    chatId: "",
     msgType: cfg?.msgType || "markdown",
-    headersJson: JSON.stringify(cfg?.headers || {}, null, 2),
+    headersJson: "",
 
     network: cfg?.network || "udp",
     address: cfg?.address || "",
@@ -963,10 +962,15 @@ export function AlertMethodPage() {
               </div>
             </div>
 
+            {editingItem && (editingItem.webhookSet || editingItem.secretSet || editingItem.headersSet || editingItem.botTokenSet) && (
+              <p className="text-sm text-muted-foreground">已保存的渠道凭据留空时保留。填写新值可替换。</p>
+            )}
             {form.actionType === "WebhookAction" && (
               <div className="grid gap-3 rounded border p-3">
                 <Label>Webhook 配置</Label>
                 <Input
+                  type="password"
+                  autoComplete="new-password"
                   placeholder="Webhook URL"
                   value={form.webhook}
                   onChange={(e) =>
@@ -980,9 +984,9 @@ export function AlertMethodPage() {
                     setForm((prev) => ({ ...prev, method: e.target.value }))
                   }
                 />
-                <Textarea
-                  className="min-h-[100px] font-mono text-xs"
-                  placeholder='请求头 JSON，例如: {"X-Token":"abc"}'
+                <Input type="password" autoComplete="new-password"
+                  className="font-mono text-xs"
+                  placeholder='请求头 JSON，例如 {"X-Token":"abc"}。输入 {} 可清空。'
                   value={form.headersJson}
                   onChange={(e) =>
                     setForm((prev) => ({
@@ -998,6 +1002,8 @@ export function AlertMethodPage() {
               <div className="grid gap-3 rounded border p-3">
                 <Label>Telegram 配置</Label>
                 <Input
+                  type="password"
+                  autoComplete="new-password"
                   placeholder="Webhook（可选）"
                   value={form.webhook}
                   onChange={(e) =>
@@ -1005,6 +1011,8 @@ export function AlertMethodPage() {
                   }
                 />
                 <Input
+                  type="password"
+                  autoComplete="new-password"
                   placeholder="机器人令牌（Webhook 为空时必填）"
                   value={form.botToken}
                   onChange={(e) =>
@@ -1012,6 +1020,8 @@ export function AlertMethodPage() {
                   }
                 />
                 <Input
+                  type="password"
+                  autoComplete="new-password"
                   placeholder="ChatID（Webhook 为空时必填）"
                   value={form.chatId}
                   onChange={(e) =>
@@ -1025,6 +1035,8 @@ export function AlertMethodPage() {
               <div className="grid gap-3 rounded border p-3">
                 <Label>企业微信配置</Label>
                 <Input
+                  type="password"
+                  autoComplete="new-password"
                   placeholder="Webhook URL"
                   value={form.webhook}
                   onChange={(e) =>
@@ -1052,6 +1064,8 @@ export function AlertMethodPage() {
               <div className="grid gap-3 rounded border p-3">
                 <Label>飞书配置</Label>
                 <Input
+                  type="password"
+                  autoComplete="new-password"
                   placeholder="Webhook URL"
                   value={form.webhook}
                   onChange={(e) =>
@@ -1059,6 +1073,8 @@ export function AlertMethodPage() {
                   }
                 />
                 <Input
+                  type="password"
+                  autoComplete="new-password"
                   placeholder="Secret（可选）"
                   value={form.secret}
                   onChange={(e) =>
@@ -1072,6 +1088,8 @@ export function AlertMethodPage() {
               <div className="grid gap-3 rounded border p-3">
                 <Label>钉钉配置</Label>
                 <Input
+                  type="password"
+                  autoComplete="new-password"
                   placeholder="Webhook URL"
                   value={form.webhook}
                   onChange={(e) =>
@@ -1079,6 +1097,8 @@ export function AlertMethodPage() {
                   }
                 />
                 <Input
+                  type="password"
+                  autoComplete="new-password"
                   placeholder="Secret（可选）"
                   value={form.secret}
                   onChange={(e) =>

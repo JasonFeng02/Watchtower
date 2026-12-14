@@ -19,7 +19,11 @@ WatchTower 是分布式网络拨测与服务质量观测平台，帮助你持续
 bash -c "$(curl -fsSL https://raw.githubusercontent.com/JasonFeng02/Watchtower/main/install.sh)"
 ```
 
-完成后访问服务器的 Web 页面，使用 `admin` 登录，在 WebUI 中配置探针可访问的服务地址和消息地址，再创建探针并复制页面提供的安装命令。域名、HTTPS 和外部网络访问由部署者自行配置。
+新安装默认在 443 端口提供 HTTPS，80 端口跳转到 HTTPS，NATS 在 4222 端口使用 TLS。安装器根据服务器主机名和本机 IP 签发独立的 Web 与 NATS 证书。使用域名访问时，在安装命令末尾加 `-- install --server-base-url https://monitor.example.com/api/v1`，将域名替换为浏览器和探针实际使用的地址。
+
+从可信渠道将安装时显示的 CA 证书（默认位于 `/data/watchtower/tls/public/ca.crt`）加入浏览器和探针主机的系统信任库。在 Debian 或 Ubuntu 上，可将这份公钥证书保存为 `/usr/local/share/ca-certificates/watchtower.crt` 并运行 `update-ca-certificates`。随后用 `admin` 登录，在系统设置中填写探针可达的消息地址，例如 `tls://monitor.example.com:4222`，再创建探针并复制安装命令。
+
+可用 `--tls-cert /path/fullchain.pem --tls-key /path/server.key` 提供 Web 证书和匹配的无口令私钥。NATS 使用本次安装的 CA。安装器升级时复用已有证书。仅在明确需要明文服务的隔离环境首次安装时使用 `--insecure-http`，此时 HTTP 访问与明文 NATS 均开放，探针安装和 OTA 下载仍使用 HTTPS。
 
 ## 通过 Codex 接入 MCP
 

@@ -1,3 +1,4 @@
+import { queryKeys } from "@/lib/queryKeys";
 import { useTranslation } from "react-i18next";
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
@@ -66,14 +67,14 @@ export function OverviewPage() {
   });
 
   const { data: tenantTasks = [] } = useQuery({
-    queryKey: ["tenant", "tasks"],
+    queryKey: queryKeys.tasks.scope("tenant"),
     queryFn: () => apiGet<any[]>("/tenant/tasks"),
     enabled: isTenant,
     refetchInterval: 60 * 1000,
   });
 
   const { data: tenantProbes = [] } = useQuery({
-    queryKey: ["tenant", "probes"],
+    queryKey: queryKeys.probes.scope("tenant"),
     queryFn: () => apiGet<any[]>("/tenant/probes"),
     enabled: isTenant,
     refetchInterval: 60 * 1000,

@@ -68,6 +68,7 @@ export function DispatchHistoryModal({
             <Table>
               <TableHeader>
                 <TableRow>
+                  <TableHead className="w-[100px]">批次 ID</TableHead>
                   <TableHead className="w-[180px] ">下发时间</TableHead>
                   <TableHead>参与探针</TableHead>
                 </TableRow>
@@ -78,19 +79,20 @@ export function DispatchHistoryModal({
                 <TableBody>
                   {isLoading ? (
                     <TableRow>
-                      <TableCell colSpan={2} className="text-center py-10">
+                      <TableCell colSpan={3} className="text-center py-10">
                         加载中...
                       </TableCell>
                     </TableRow>
                   ) : dispatches?.length === 0 ? (
                     <TableRow>
-                      <TableCell colSpan={2} className="text-center py-10">
+                      <TableCell colSpan={3} className="text-center py-10">
                         暂无下发记录
                       </TableCell>
                     </TableRow>
                   ) : (
                     dispatches?.map((d: any) => (
                       <TableRow key={d.id || d.dispatchKey}>
+                        <TableCell className="w-[100px] font-mono align-top py-4">{d.dispatchId ?? d.id ?? "—"}</TableCell>
                         <TableCell className="w-[180px] font-mono text-sm align-top py-4">
                           {dayjs(d.createdAt).format("YYYY-MM-DD HH:mm:ss")}
                         </TableCell>
