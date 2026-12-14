@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { flushSync } from "react-dom";
 import { useNavigate } from "@tanstack/react-router";
 import { useTranslation } from "react-i18next";
 import {
@@ -34,8 +35,10 @@ export function LoginPage() {
     setError("");
     try {
       const res = await apiPost("/auth/login", { username, password });
-      setAuth(res.token, res.user);
-      navigate({ to: homeForRole(res.user.roleType) });
+      // Commit the new QueryClient before the route guard starts /auth/me;
+      // clearing the previous session would otherwise cancel that query.
+      flushSync(() => setAuth(res.token, res.user));
+      await navigate({ to: homeForRole(res.user.roleType) });
     } catch (err: any) {
       setError(err.message || t("auth.invalidCredentials"));
     } finally {
