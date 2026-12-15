@@ -77,9 +77,10 @@ import { Textarea } from "@/components/ui/textarea";
 
 import dayjs from "dayjs";
 import { apiGet, apiPost, apiPut, apiDelete, createIdempotentSubmit } from "@/lib/api";
-import { bindTaskToTenantCatalog, syncTaskTenantCatalog } from "@/lib/tenantCatalog";
+import { syncTaskTenantCatalog } from "@/lib/tenantCatalog";
 import { useWorkspace } from "@/lib/workspace";
-import type { TenantTaskOptions } from "@/lib/tenantQuota";
+import { useTaskCreation } from "@/hooks/use-task-creation";
+import { TaskTenantSelect } from "@/components/task/TaskTenantSelect";
 import { toast } from "sonner";
 import { useNavigate } from "@tanstack/react-router";
 import {
@@ -92,7 +93,6 @@ import {
 import {
   getTaskTypeLabel,
   normalizeTaskType,
-  taskTypeOptions,
 } from "@/lib/taskType";
 import { TablePagination } from "@/components/common/TablePagination";
 import { useTablePagination } from "@/hooks/use-table-pagination";
@@ -207,7 +207,6 @@ export function TaskOnetimePage() {
   });
   const [formParams, setFormParams] = useState<any>(defaultParams.ping);
   const [dimensionSelection, setDimensionSelection] = useState<number[] | null>(null);
-  const [submitIntent, setSubmitIntent] = useState(createIdempotentSubmit);
   const dispatchIntent = useRef(createIdempotentSubmit());
 
   // Dispatch live results state
@@ -244,26 +243,12 @@ export function TaskOnetimePage() {
   const formDimensionIds: number[] = dimensionSelection ?? (taskDimensions || [])
     .filter((relation: any) => relation.taskId === sourceTaskId)
     .map((relation: any) => relation.dimensionId);
-  const { data: securityPolicies } = useQuery({
-    queryKey: queryKeys.sys.securityPolicy(),
-    queryFn: () => apiGet("/security/policies"),
-    enabled: !isTenant,
-    staleTime: 60_000,
+  const creation = useTaskCreation({
+    isNew: formMode === "new",
+    onClose: () => setFormMode(null),
+    onBindingError: setDimensionModalTaskId,
   });
-  const { data: tenantOptions } = useQuery({
-    queryKey: queryKeys.taskOptions.scope("tenant"),
-    queryFn: () => apiGet<TenantTaskOptions>("/tenant/task-options"),
-    enabled: isTenant,
-  });
-  const availableTaskTypes = useMemo(() => {
-    const all = taskTypeOptions(isTenant ? undefined : securityPolicies);
-    if (!isTenant || !tenantOptions?.taskTypes?.length) return all;
-    const allowed = new Set(tenantOptions.taskTypes.map((x) => normalizeTaskType(x)));
-    return all.filter((item) => allowed.has(normalizeTaskType(item.value)));
-  }, [isTenant, securityPolicies, tenantOptions]);
-
-  const quotaFull = isTenant && !!tenantOptions && tenantOptions.usedTasks >= tenantOptions.limits.maxTasks;
-  const creationDisabled = isTenant && (!tenantOptions || quotaFull);
+  const { create: createMutation, tenantOptions, formTaskTypes, quotaUnavailable } = creation;
 
   const dispatchTask = rawTasks?.find(task => task.id === dispatchConfirmTaskId);
   const dispatchProbeIds: number[] = dispatchTask?.probeIds ?? [];
@@ -375,45 +360,6 @@ export function TaskOnetimePage() {
   };
 
   // Mutations
-  const createMutation = useMutation({
-    mutationFn: async (data: any) => {
-      if (!isTenant) {
-        await apiPost("/tasks", data);
-        return;
-      }
-      const { dimensionIds = [], ...payload } = data;
-      const created = await submitIntent("/tenant/tasks", payload);
-      const taskId = Number(created?.id);
-      if (taskId > 0) {
-        try {
-          await bindTaskToTenantCatalog("dimensions", dimensionIds, taskId);
-        } catch (error) {
-          return { taskId, message: error instanceof Error ? error.message : "绑定维度失败" };
-        }
-      }
-    },
-    onSuccess: (bindingError) => {
-      setFormMode(null);
-      queryClient.invalidateQueries({ queryKey: ["tasks"] });
-      queryClient.invalidateQueries({ queryKey: ["task-dimensions"] });
-      queryClient.invalidateQueries({ queryKey: ["dimensions"] });
-      if (isTenant) queryClient.invalidateQueries({ queryKey: queryKeys.taskOptions.scope("tenant") });
-      if (bindingError) {
-        toast.warning(`任务 #${bindingError.taskId} 已创建，请重新确认维度关联。${bindingError.message}`);
-        setDimensionModalTaskId(bindingError.taskId);
-      } else {
-        toast.success("单次任务已创建");
-      }
-    },
-    onError: (err: any) => {
-      if (isTenant) {
-        queryClient.invalidateQueries({ queryKey: ["tasks"] });
-        queryClient.invalidateQueries({ queryKey: queryKeys.taskOptions.scope("tenant") });
-      }
-      toast.error(`Failed: ${err.message}`);
-    },
-  });
-
   const updateMutation = useMutation({
     mutationFn: async ({ id, dimensionIds, ...data }: any) => {
       if (!isTenant) {
@@ -509,7 +455,7 @@ export function TaskOnetimePage() {
       setDelegatedCopy({ tenantId: task.tenantId, taskId: task.id });
       return;
     }
-    const taskType = task ? normalizeTaskType(task.taskType) : availableTaskTypes[0]?.value || "ping";
+    const taskType = task ? normalizeTaskType(task.taskType) : formTaskTypes[0]?.value || "ping";
     setFormData({
       name: mode === "copy" ? `${task.name}（副本）` : task?.name || "",
       desc: task?.desc || "",
@@ -519,7 +465,7 @@ export function TaskOnetimePage() {
     setFormParams(initialTaskParams(taskType, task ? getTaskParams(task) : undefined));
     setSourceTaskId(task?.id ?? null);
     setDimensionSelection(null);
-    setSubmitIntent(() => createIdempotentSubmit());
+    creation.reset();
     setValidationErrors([]);
     setStep(1);
     setFormMode(mode);
@@ -529,8 +475,8 @@ export function TaskOnetimePage() {
     const issues = validateTaskParams(formData.taskType, formParams);
     if (!formData.name.trim()) issues.push("请输入任务名称");
     if (formMode !== "edit") {
-      if (quotaFull) issues.push("本租户任务名额已用完");
-      if (!availableTaskTypes.some(type => type.value === formData.taskType)) {
+      if (quotaUnavailable) issues.push("本租户任务名额已用完或额度尚未加载");
+      if (!formTaskTypes.some(type => type.value === formData.taskType)) {
         issues.push("请选择可用的任务类型");
       }
     }
@@ -732,7 +678,7 @@ export function TaskOnetimePage() {
             </SelectTrigger>
             <SelectContent>
               <SelectItem value="all">全部类型</SelectItem>
-              {availableTaskTypes.map((item) => (
+              {creation.listTaskTypes.map((item) => (
                 <SelectItem key={item.value} value={item.value}>
                   {item.label}
                 </SelectItem>
@@ -772,7 +718,7 @@ export function TaskOnetimePage() {
                   <Button
                     size="icon"
                     className="h-9 w-9"
-                    disabled={creationDisabled}
+                    disabled={quotaUnavailable}
                     onClick={() => openForm("new")}
                     title={t("task.newTask")}
                     aria-label={t("task.newTask")}
@@ -1038,7 +984,7 @@ export function TaskOnetimePage() {
                                     size="icon"
                                     className="h-8 w-8 hover:bg-primary/10 hover:text-primary"
                                     aria-label="复制任务"
-                                    disabled={creationDisabled}
+                                    disabled={quotaUnavailable}
                                     onClick={() => openForm("copy", task)}
                                   >
                                     <Copy className="h-4 w-4" />
@@ -1115,6 +1061,17 @@ export function TaskOnetimePage() {
               <>
                 <TaskFormSection title="任务信息">
                   <div className="grid gap-4 sm:grid-cols-2">
+                    {creation.canBindTenant && (
+                      <TaskTenantSelect
+                        value={creation.tenantId}
+                        options={creation.options}
+                        onChange={(id) => {
+                          creation.setTenantId(id);
+                          setDimensionSelection([]);
+                          setValidationErrors([]);
+                        }}
+                      />
+                    )}
                     <div className="grid gap-2">
                       <Label htmlFor="onetime-task-name">任务名称</Label>
                       <Input
@@ -1136,10 +1093,10 @@ export function TaskOnetimePage() {
                           setValidationErrors([]);
                         }}
                       >
-                        {!availableTaskTypes.some(type => type.value === formData.taskType) && (
+                        {!formTaskTypes.some(type => type.value === formData.taskType) && (
                           <option disabled value={formData.taskType}>{getTaskTypeLabel(formData.taskType)}</option>
                         )}
-                        {availableTaskTypes.map((item) => (
+                        {formTaskTypes.map((item) => (
                           <option key={item.value} value={item.value}>{item.label}</option>
                         ))}
                       </select>
@@ -1167,7 +1124,7 @@ export function TaskOnetimePage() {
                 <TaskFormSection title="拨测参数">
                   <TaskParamsForm taskType={formData.taskType} params={formParams} setParams={setFormParams} step={1} />
                 </TaskFormSection>
-                <TaskFormSection title="绑定维度（可选）">
+                {!creation.delegated && <TaskFormSection title="绑定维度（可选）">
                   {dimensionsQuery.isLoading || (sourceTaskId && relationsQuery.isLoading) ? (
                     <p className="text-sm text-muted-foreground">正在加载维度…</p>
                   ) : dimensionsQuery.isError || (sourceTaskId && relationsQuery.isError) ? (
@@ -1195,7 +1152,7 @@ export function TaskOnetimePage() {
                       ))}
                     </div>
                   ) : <p className="text-sm text-muted-foreground">暂无可绑定维度</p>}
-                </TaskFormSection>
+                </TaskFormSection>}
               </>
             )}
             {step === 2 && <TaskParamsForm taskType={formData.taskType} params={formParams} setParams={setFormParams} step={2} />}
@@ -1215,7 +1172,7 @@ export function TaskOnetimePage() {
             submitLabel={formMode === "edit" ? "保存" : "创建任务"}
             pending={savingForm}
             quickCreate={formMode === "copy"}
-            disabled={!!sourceTaskId && !relationsQuery.isSuccess}
+            disabled={(creation.delegated && quotaUnavailable) || (!!sourceTaskId && !relationsQuery.isSuccess)}
           />
         </DialogContent>
       </Dialog>

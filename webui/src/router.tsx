@@ -58,7 +58,6 @@ const APITokenPage = lazyRouteComponent(() => import("@/pages/system/APITokenPag
 const RetentionPage = lazyRouteComponent(() => import("@/pages/system/RetentionPage"), "RetentionPage");
 const SecurityPolicyPage = lazyRouteComponent(() => import("@/pages/system/SecurityPolicyPage"), "SecurityPolicyPage");
 import { isAdminRole, homeForRole, canVisitWorkspacePath } from "@/lib/permission";
-const TenantTaskPage = lazyRouteComponent(() => import("@/pages/tenant/TenantTaskPage"), "TenantTaskPage");
 const TenantManagePage = lazyRouteComponent(() => import("@/pages/system/TenantManagePage"), "TenantManagePage");
 
 const StatusPage = lazyRouteComponent(() => import("@/pages/status/StatusPage"), "StatusPage");
@@ -404,7 +403,6 @@ const tenantTasksRoute = createRoute({
   },
 });
 const tenantManageRoute = createRoute({ getParentRoute: () => layoutRoute, path: "/tenants", component: TenantManagePage });
-const adminTenantTasksRoute = createRoute({ getParentRoute: () => layoutRoute, path: "/tenants/$tenantId/tasks", component: TenantTaskPage });
 const accountRoute = createRoute({ getParentRoute: () => layoutRoute, path: "/account", component: UserPage });
 const statusManageRoute = createRoute({ getParentRoute: () => layoutRoute, path: "/status-pages", component: StatusPagesManagePage });
 
@@ -441,7 +439,6 @@ const routeTree = rootRoute.addChildren([
     tenantOperationLogRoute,
     tenantTasksRoute,
     tenantManageRoute,
-    adminTenantTasksRoute,
     accountRoute,
     statusManageRoute,
     overviewRoute,

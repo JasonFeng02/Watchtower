@@ -30,6 +30,7 @@
     "create": "Create",
     "search": "Search",
     "loading": "Loading...",
+    "retry": "Retry",
     "noData": "No data",
     "success": "Success",
     "error": "Error",
@@ -155,6 +156,10 @@
   "task": {
     "title": "Scheduled Tasks",
     "newTask": "New Task",
+    "bindTenant": "Assign to tenant (optional)",
+    "platformTask": "Unassigned (platform task)",
+    "tenantFull": "This tenant has reached its task limit. Select another tenant or adjust the quota.",
+    "tenantUsage": "This tenant uses {{used}} of {{max}} task slots. You can assign dimensions in the tenant workspace after creation.",
     "editTask": "Edit Task",
     "taskType": "Task Type",
     "taskName": "Task Name",

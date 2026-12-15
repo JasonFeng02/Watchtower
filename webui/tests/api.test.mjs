@@ -93,14 +93,15 @@ test('tenant navigation maps real platform sidebar leaves and denies platform UR
     for (const path of ['/tenant/tasks', '/tenant/tasks/', '/tenant/task-detail', '/account', ...tenant.map(path => '/tenant/'+path)]) {
       assert.equal(canVisitWorkspacePath(role, path), true);
     }
-    for (const path of ['/overview', '/tenants/2/tasks', '/sys', '/prober', '/user', '/unknown', '/ipam', '/ipam-vlans', '/ipam-overview', '/ipam-assets', '/tenant/ipam', '/tenant/ipam-vlans', '/tenant/ipam-overview', '/tenant/ipam-assets','/tenant/sites','/tenant/site','/tenant/site-profile','/tenant/topology','/tenant/diagnostics','/tenant/sys', '/tenant/logs/unknown', '/tenant/__proto__']) {
+    for (const path of ['/overview', '/tenants', '/task-scheduled', '/sys', '/prober', '/user', '/unknown', '/ipam', '/ipam-vlans', '/ipam-overview', '/ipam-assets', '/tenant/ipam', '/tenant/ipam-vlans', '/tenant/ipam-overview', '/tenant/ipam-assets','/tenant/sites','/tenant/site','/tenant/site-profile','/tenant/topology','/tenant/diagnostics','/tenant/sys', '/tenant/logs/unknown', '/tenant/__proto__']) {
       assert.equal(canVisitWorkspacePath(role, path), false);
     }
   }
   assert.equal(homeForRole('Admin'), '/overview');
   assert.equal(canVisitWorkspacePath('Admin', '/sys/monitor'), true);
   assert.equal(canVisitWorkspacePath('Admin', '/tenant/tasks'), false);
-  assert.equal(canVisitWorkspacePath('Admin', '/tenants/2/tasks'), true);
+  assert.equal(canVisitWorkspacePath('Admin', '/tenants'), true);
+  assert.equal(canVisitWorkspacePath('Admin', '/task-scheduled'), true);
 });
 
 test('the tenant workspace guide lists every tenant feature', {

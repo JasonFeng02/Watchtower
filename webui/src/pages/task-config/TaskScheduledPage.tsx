@@ -6,7 +6,7 @@ import { DelegatedTaskCopyDialog } from "@/pages/tenant/CreateTaskDialog";
 import { ProbeChoices, type TenantProbe } from "@/components/task/ProbeChoices";
 import { StatusPageSelect } from "@/components/task/StatusPageSelect";
 import { TenantFilter } from "@/components/TenantFilter";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
@@ -54,10 +54,11 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
-import { apiGet, apiPost, apiPut, apiDelete, createIdempotentSubmit } from "@/lib/api";
-import { bindTaskToTenantCatalog, syncTaskTenantCatalog } from "@/lib/tenantCatalog";
+import { apiGet, apiPut, apiDelete } from "@/lib/api";
+import { syncTaskTenantCatalog } from "@/lib/tenantCatalog";
 import { useWorkspace } from "@/lib/workspace";
-import type { TenantTaskOptions } from "@/lib/tenantQuota";
+import { useTaskCreation } from "@/hooks/use-task-creation";
+import { TaskTenantSelect } from "@/components/task/TaskTenantSelect";
 import {
   Copy,
   Plus,
@@ -96,7 +97,6 @@ import {
   getTaskTypeLabel,
   normalizeTaskType,
   usesBoundProbes,
-  taskTypeOptions,
 } from "@/lib/taskType";
 import { TablePagination } from "@/components/common/TablePagination";
 import { useTablePagination } from "@/hooks/use-table-pagination";
@@ -184,7 +184,6 @@ export function TaskScheduledPage() {
   const [batchDeleteOpen, setBatchDeleteOpen] = useState(false);
   const [dimensionDraft, setDimensionDraft] = useState<number[] | null>(null);
   const [copyProbeSelection, setCopyProbeSelection] = useState<number[]>([]);
-  const submitIntent = useRef(createIdempotentSubmit());
   const [form, setForm] = useState({
     name: "",
     desc: "",
@@ -234,25 +233,19 @@ export function TaskScheduledPage() {
     .map((rel: any) => Number(rel.dimensionId));
   const dimensionsReady = dimensionsLoaded && (isTenant || bindingsLoaded);
   const dimensionError = dimensionsError || (!isTenant && bindingsError);
-  const { data: securityPolicies } = useQuery({
-    queryKey: queryKeys.sys.securityPolicy(),
-    queryFn: () => apiGet("/security/policies"),
-    enabled: !isTenant,
-    staleTime: 60_000,
+  const creation = useTaskCreation({
+    isNew: formMode === "new",
+    onClose: () => setFormMode(null),
+    onBindingError: setDimensionModalTaskId,
   });
-  const { data: tenantOptions } = useQuery({
-    queryKey: queryKeys.taskOptions.scope("tenant"),
-    queryFn: () => apiGet<TenantTaskOptions>("/tenant/task-options"),
-    enabled: isTenant,
-  });
+  const { create: createMut, tenantOptions, formTaskTypes, quotaUnavailable } = creation;
   const minInterval = tenantOptions?.limits?.minTaskIntervalSeconds || 0;
   const cronOptions = useMemo(() => {
     const base =
-      !isTenant || minInterval <= 0
+      minInterval <= 0
         ? [...CRON_PRESETS]
         : CRON_PRESETS.filter((item) => item.seconds >= minInterval);
     if (
-      isTenant &&
       minInterval > 0 &&
       !base.some((item) => item.seconds === minInterval)
     ) {
@@ -272,57 +265,9 @@ export function TaskScheduledPage() {
       });
     }
     return base;
-  }, [isTenant, minInterval, sourceTask]);
-  const availableTaskTypes = useMemo(() => {
-    const all = taskTypeOptions(isTenant ? undefined : securityPolicies);
-    if (!isTenant || !tenantOptions?.taskTypes?.length) return all;
-    const allowed = new Set(tenantOptions.taskTypes.map((x) => normalizeTaskType(x)));
-    return all.filter((item) => allowed.has(normalizeTaskType(item.value)));
-  }, [isTenant, securityPolicies, tenantOptions]);
+  }, [minInterval, sourceTask]);
+  const selectedCron = cronOptions.some(item => item.value === form.cron) ? form.cron : cronOptions[0]?.value || "";
 
-  const quotaUnavailable = isTenant && (!tenantOptions || tenantOptions.usedTasks >= tenantOptions.limits.maxTasks);
-
-  const createMut = useMutation({
-    mutationFn: async (data: any) => {
-      if (!isTenant) {
-        await apiPost("/tasks", data);
-        return;
-      }
-      const { dimensionIds = [], ...payload } = data;
-      const created = await submitIntent.current("/tenant/tasks", payload);
-      const taskId = Number(created?.id);
-      if (taskId > 0) {
-        try {
-          await bindTaskToTenantCatalog("dimensions", dimensionIds, taskId);
-        } catch (error) {
-          return { taskId, message: error instanceof Error ? error.message : "绑定维度失败" };
-        }
-      }
-    },
-    onSuccess: (bindingError) => {
-      qc.invalidateQueries({ queryKey: ["tasks"] });
-      qc.invalidateQueries({ queryKey: ["task-dimensions"] });
-      qc.invalidateQueries({ queryKey: ["dimensions"] });
-      qc.invalidateQueries({ queryKey: ["status-pages"] });
-      if (isTenant) {
-        qc.invalidateQueries({ queryKey: queryKeys.taskOptions.scope("tenant") });
-      }
-      setFormMode(null);
-      if (bindingError) {
-        toast.warning(`任务 #${bindingError.taskId} 已创建，请重新确认维度关联。${bindingError.message}`);
-        setDimensionModalTaskId(bindingError.taskId);
-      } else {
-        toast.success(t("common.success"));
-      }
-    },
-    onError: (err: any) => {
-      if (isTenant) {
-        qc.invalidateQueries({ queryKey: ["tasks"] });
-        qc.invalidateQueries({ queryKey: queryKeys.taskOptions.scope("tenant") });
-      }
-      toast.error(err?.message || t("common.error"));
-    },
-  });
   const updateMut = useMutation({
     mutationFn: async ({ id, ...data }: any) => {
       if (!isTenant) {
@@ -387,7 +332,7 @@ export function TaskScheduledPage() {
       setDelegatedCopy({ tenantId: task.tenantId, taskId: task.id });
       return;
     }
-    const taskType = task ? normalizeTaskType(task.taskType) : availableTaskTypes[0]?.value || "ping";
+    const taskType = task ? normalizeTaskType(task.taskType) : formTaskTypes[0]?.value || "ping";
     const defaultCron = cronOptions.find((item) => item.value === "0 * * * * *")?.value
       || cronOptions[0]?.value || "0 * * * * *";
     const ids = Array.isArray(task?.statusPageIds) ? [...task.statusPageIds] : [];
@@ -404,7 +349,7 @@ export function TaskScheduledPage() {
     setSourceTask(task || null);
     setDimensionDraft(task ? null : []);
     setCopyProbeSelection(Array.isArray(task?.probeIds) ? task.probeIds : []);
-    submitIntent.current = createIdempotentSubmit();
+    creation.reset();
     setValidationErrors([]);
     setStep(1);
     setFormMode(mode);
@@ -418,12 +363,12 @@ export function TaskScheduledPage() {
   const validateBasics = () => {
     const errors = validateTaskParams(form.taskType, params);
     if (!form.name.trim()) errors.push("请输入任务名称");
-    if (!form.cron.trim()) errors.push("请选择执行频率");
+    if (!selectedCron.trim()) errors.push("请选择执行频率");
     if (!editingTask && quotaUnavailable) errors.push("本租户任务名额已用完或额度尚未加载");
     if (tenantCopy && tenantOptions && copyProbeIds.length > tenantOptions.limits.maxBoundProbesPerTask) {
       errors.push("所选探针数量超过单任务上限");
     }
-    if (!editingTask && !availableTaskTypes.some((item) => item.value === form.taskType)) {
+    if (!editingTask && !formTaskTypes.some((item) => item.value === form.taskType)) {
       errors.push("请选择当前可用的任务类型");
     }
     if (sourceTask && !dimensionsReady) {
@@ -454,7 +399,7 @@ export function TaskScheduledPage() {
       ...form,
       name: form.name.trim(),
       desc: form.desc.trim(),
-      cron: form.cron.trim(),
+      cron: selectedCron.trim(),
       params: normalizeTaskParams(form.taskType, params),
       dimensionIds: selectedDimensionIds,
       statusPageIds: publication.enabled ? publication.ids : [],
@@ -631,7 +576,7 @@ export function TaskScheduledPage() {
             </SelectTrigger>
             <SelectContent>
               <SelectItem value="all">全部类型</SelectItem>
-              {availableTaskTypes.map((item) => (
+              {creation.listTaskTypes.map((item) => (
                 <SelectItem key={item.value} value={item.value}>
                   {item.label}
                 </SelectItem>
@@ -1159,6 +1104,18 @@ export function TaskScheduledPage() {
               <>
                 <TaskFormSection title="任务信息">
                   <div className="grid gap-4 sm:grid-cols-2">
+                    {creation.canBindTenant && (
+                      <TaskTenantSelect
+                        value={creation.tenantId}
+                        options={creation.options}
+                        onChange={(id) => {
+                          creation.setTenantId(id);
+                          setDimensionDraft([]);
+                          setPublication({ enabled: false, ids: [], name: "" });
+                          setValidationErrors([]);
+                        }}
+                      />
+                    )}
                     <div className="grid gap-2">
                       <Label htmlFor="scheduled-name">{t("task.taskName")}</Label>
                       <Input id="scheduled-name" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} />
@@ -1176,10 +1133,10 @@ export function TaskScheduledPage() {
                         onChange={(e) => handleTypeChange(e.target.value)}
                         disabled={!!editingTask}
                       >
-                        {!availableTaskTypes.some((item) => item.value === form.taskType) && (
+                        {!formTaskTypes.some((item) => item.value === form.taskType) && (
                           <option value={form.taskType} disabled>{getTaskTypeLabel(form.taskType)}</option>
                         )}
-                        {availableTaskTypes.map((item) => <option key={item.value} value={item.value}>{item.label}</option>)}
+                        {formTaskTypes.map((item) => <option key={item.value} value={item.value}>{item.label}</option>)}
                       </select>
                     </div>
                     <div className="grid gap-2">
@@ -1187,12 +1144,12 @@ export function TaskScheduledPage() {
                       <select
                         id="scheduled-frequency"
                         className={selectClass}
-                        value={form.cron}
+                        value={selectedCron}
                         onChange={(e) => setForm({ ...form, cron: e.target.value })}
                       >
                         {cronOptions.map((item) => <option key={item.value} value={item.value}>{item.label}</option>)}
                       </select>
-                      {isTenant && minInterval > 0 && (
+                      {minInterval > 0 && (
                         <p className="text-xs text-muted-foreground">最短任务间隔为 {minInterval} 秒</p>
                       )}
                     </div>
@@ -1227,7 +1184,7 @@ export function TaskScheduledPage() {
                     </div>
                   )
                 )}
-                <TaskFormSection title="绑定维度（可选）">
+                {!creation.delegated && <TaskFormSection title="绑定维度（可选）">
                   {dimensionError ? (
                     <div className="flex items-center gap-2">
                       <p role="alert" className="text-sm text-destructive">读取绑定维度失败</p>
@@ -1257,11 +1214,11 @@ export function TaskScheduledPage() {
                       ))}
                     </div>
                   )}
-                </TaskFormSection>
+                </TaskFormSection>}
               </>
             )}
             {step === 2 && <TaskParamsForm taskType={form.taskType} params={params} setParams={setParams} step={2} />}
-            {step === 3 && <StatusPageSelect {...publication} onChange={setPublication} />}
+            {step === 3 && <StatusPageSelect base={creation.base} {...publication} onChange={setPublication} />}
             {validationErrors.length > 0 && (
               <ul role="alert" className="space-y-1 text-sm text-destructive">
                 {validationErrors.map((error) => <li key={error}>{error}</li>)}
@@ -1277,7 +1234,7 @@ export function TaskScheduledPage() {
             submitLabel={editingTask ? t("common.save") : "创建任务"}
             pending={saving}
             quickCreate={copying}
-            disabled={(!!sourceTask && !dimensionsReady) || (tenantCopy && !tenantProbes.isSuccess)}
+            disabled={(creation.delegated && quotaUnavailable) || (!!sourceTask && !dimensionsReady) || (tenantCopy && !tenantProbes.isSuccess)}
           />
         </DialogContent>
       </Dialog>

@@ -3,7 +3,6 @@ import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { TenantLegacyClaim } from "./TenantLegacyClaim";
 import { TenantIdentifierField } from "@/components/TenantIdentifierField";
-import { Link } from "@tanstack/react-router";
 import { apiGet, apiPost, apiPut } from "@/lib/api";
 import { taskAllocationRange, usesSharedTaskQuota, type TenantCapacity } from "@/lib/tenantQuota";
 import { ProbeChoices, type TenantProbe } from "@/components/task/ProbeChoices";
@@ -164,7 +163,6 @@ export function TenantManagePage() {
                   {capacity.data?.tenants.find(entry => entry.id === tenant.id)?.usedTasks ?? "—"} / {usesSharedTaskQuota(tenant) ? "共享余量" : tenant.maxTasks}
                 </TableCell>
                 <TableCell><div className="flex gap-2">
-                  <Button asChild variant="outline" size="sm"><Link to="/tenants/$tenantId/tasks" params={{ tenantId: String(tenant.id) }}>任务</Link></Button>
                   <Button variant="outline" size="sm" disabled={!tenant.enabled} onClick={() => setMigration(tenant)}>迁移旧任务</Button>
                   <Button variant="outline" size="sm" disabled={!capacity.data} onClick={() => setSelected({ ...tenant, probeIds: tenant.probeIds || [] })}>编辑</Button>
                 </div></TableCell>
